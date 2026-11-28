@@ -27,10 +27,34 @@ guess_date_col <- function(df) {
   if (max(ok) > 0.5) names(df)[which.max(ok)] else NULL
 }
 
+# Sepia theme (same palette and font as the previous dashboard).
+# local = FALSE: the browser fetches Noto Serif from Google Fonts; Connect
+# Cloud's container can't reach fonts.googleapis.com at startup, so a
+# server-side download would time out and crash the app.
+sepia_theme <- bs_theme(
+  version = 5,
+  bg = "#f4ecd8",
+  fg = "#4b3621",
+  primary = "#4b3621",
+  secondary = "#a67c52",
+  base_font = font_google("Noto Serif", local = FALSE),
+  "navbar-bg" = "#a67c52",
+  "card-bg" = "#fbf6ea",
+  "card-cap-bg" = "#efe3c8"
+)
+
 ui <- page_navbar(
   title = "📈 Forecast Dashboard",
   fillable = FALSE,
-  theme = bs_theme(version = 5, bootswatch = "flatly"),
+  theme = sepia_theme,
+  header = tags$head(tags$style(HTML("
+    nav.navbar, nav.navbar.navbar-default, nav.navbar.navbar-inverse { background-color: #a67c52 !important; border-color: #a67c52 !important; }
+    .navbar .navbar-brand { color: #fff !important; }
+    .navbar .nav-link { color: #fff !important; font-weight: bold; }
+    .navbar .nav-link.active { color: #f4ecd8 !important; background-color: #4b3621; border-radius: 4px; }
+    .navbar .nav-link:hover { color: #f4ecd8 !important; }
+    h4, .card-header { color: #5c4033; font-weight: bold; }
+  "))),
 
   nav_panel(
     "Forecast",
@@ -151,8 +175,9 @@ server <- function(input, output, session) {
 
   output$plot <- renderPlot({
     validate(need(input$fit > 0, "Pick your data and click \"Fit forecast\"."))
-    plot(fit()$fc, main = fit()$fc$method, xlab = "Period", ylab = input$value_col)
-  })
+    plot(fit()$fc, main = fit()$fc$method, xlab = "Period", ylab = input$value_col,
+         col.main = "#4b3621", col.lab = "#4b3621", fcol = "#8B4513", shadecols = c("#d9c4a0", "#c4a77d"))
+  }, bg = "transparent")
 
   output$summary <- renderPrint({
     req(fit())
