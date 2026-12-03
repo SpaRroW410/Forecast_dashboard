@@ -5,140 +5,150 @@ CI and documentation. It deliberately leaves out new forecasting features and ch
 `forecastsuite` package's internals. Those belong in `forecastsuite/ROADMAP.md`. It supersedes
 [`ROADMAP_v0.7.md`](ROADMAP_v0.7.md) as the statement of this repository's priorities.
 
-The evidence for every item is in
+The evidence for the v0.7 items is in
 [`docs/audit/2026-11-03-deployment-ui-audit.md`](docs/audit/2026-11-03-deployment-ui-audit.md).
 The finding IDs (H1, F2, …) refer to that report.
 
 Guiding rules:
 
-- Package code is stable and protected. A package change needs a confirmed defect, plus evidence that
-  a repository-level fix can't solve it.
-- A working Posit Connect Cloud deployment comes before refactoring.
+- Package code is stable and protected. `forecastsuite` is released on CRAN; a package change needs a
+  confirmed defect, plus evidence that a repository-level fix can't solve it.
+- A working Posit Connect Cloud deployment comes before new features.
+- The hosted app stays **bare basics**. Anything heavier belongs in `forecastsuite`, which the app's
+  About tab points to.
 - Never hand-edit generated files (`manifest.json`, `renv.lock`).
+
+---
+
+## ✅ Completed in v0.8.0 — bare-basics hosted app
+
+`forecastsuite` 1.0.3 is on CRAN, so the hosted app no longer needs to carry the full workflow.
+
+- [x] **Replaced the multi-tab Prophet app with a single-file app** (`app.R`): Forecast tab (bundled
+      demo data or CSV upload, date/value column pickers, seasonal period, Auto ARIMA or ETS, horizon,
+      plot with 80%/95% intervals, model summary with training accuracy, forecast table, CSV download)
+      and an **About tab** with the forecastsuite install code (`install.packages("forecastsuite")`,
+      `forecastsuite::run_app()`), CRAN and GitHub links, and the development-version install line.
+- [x] **Dependencies cut to shiny, bslib and forecast.** Prophet/rstan/StanHeaders are gone from the
+      deploy, removing the slow Stan compile behind the earlier start-up timeouts.
+- [x] **Removed the old app's code**: `helpers/`, `module/`, `server/`, `ui/`, `www/`,
+      `data/example_holidays.csv` (kept in git history).
+- [x] **Kept the sepia theme**: Noto Serif (fetched by the browser, `local = FALSE`), cream background,
+      tan navbar, dark-brown accents, plot colours to match.
+- [x] **Carried the v0.7 robustness work into the new app**: UTF-8 locale guard, plain `library()` calls,
+      `[forecast-dashboard ...]` stderr logging (start-up versions, session start/end, each fit with
+      duration, fit errors), user-facing `validate()` messages instead of silent failures.
+- [x] **Tests rewritten for the new app**: `tests/testthat/test-server.R` (`shiny::testServer()`: ARIMA
+      and ETS fits, forecast dates, period index without a date column, seasonal-period check, CSV
+      upload, non-numeric file message) and `tests/testthat/test-app-smoke.R` (headless browser: both
+      models, CSV download, About-tab install link). 22 expectations, all passing locally.
+- [x] **Hosted-app CI kept** (`.github/workflows/hosted-app.yaml`), with its triggers trimmed to the files
+      that still exist; it reads the package list from `app.R`.
+- [x] `manifest.json` trimmed to the new app's dependency closure (52 packages, same R 4.5.3 / P3M
+      2026-11-03 pins as the CI-generated manifest) and its 3 bundle files. CI regenerates it properly on
+      the next push to `main` (see Immediate).
+- [x] README rewritten for the new app (requirements, tests, deploy and logging notes).
 
 ---
 
 ## Immediate (High Priority)
 
-### Deployment stability / Posit Connect Cloud reliability
-- [x] **Regenerate `manifest.json` on Linux in CI** — done: `.github/workflows/hosted-app.yaml` + `generate_manifest.R` (snapshot 2026-11-03, verified; see README)., not on a Windows workstation and not by hand.
-      Use R 4.5.x (inside Connect Cloud's documented 4.0.0–4.6.0 range) and one dated Posit Package
-      Manager snapshot, so every pinned version exists in that snapshot's index. Replaces the current
-      hand-patched manifest: R 4.6.1, 31 versions only available as source, 18 unused packages
-      including `torch`.
-- [x] **Bundle hygiene** — done. `.rscignore` rewritten in rsconnect's exact-name syntax (the old gitignore-style lines never matched anything); bundle down to the app's 26 files. add `forecastsuite.Rcheck/`, `*.tar.gz`, `generate_manifest.R`,
-      `generate_renv_lock.R` and `docs/` to `.rscignore`. Stop tracking `forecastsuite.Rcheck/`,
-      `forecastsuite_1.0.1.tar.gz`, `.Rproj.user/` and `.Rhistory` (they are already in `.gitignore`
-      but were committed earlier).
-- [ ] *(Needs Connect Cloud access — documented in README, not yet configured.)* **Deploy from a `deploy` branch or tag**, promoted only after CI is green, so a bad manifest can't
-      take the live app down. Roll back by reverting one commit.
-- [ ] *(Blocked: no current Connect Cloud connection.)* **Collect the current Connect Cloud build/runtime log** and attach it to the deploy runbook.
-      It's the one input the audit couldn't access.
+### Launch v0.8.0 on Posit Connect Cloud
+- [ ] After merging to `main`, **confirm the *Hosted app CI* run is green** and that it committed a
+      regenerated `manifest.json` (or reported it unchanged). Deploy from that commit, not before.
+- [ ] Deploy, then check the Connect Cloud log for the `[forecast-dashboard ... start-up:` line (R 4.5.x,
+      UTF-8=TRUE) and one successful `fit done` line.
+- [ ] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
+      phone-width layout.
+- [ ] Update any links that pointed at the old app's tabs (e.g. the forecastsuite README/vignette, if
+      they mention the hosted app's Prophet/Holidays tabs).
 
-### Error handling (runtime defects seen by users)
-- [x] *(done)* Fix the **Holidays session crash** (H1/H2): `ignoreInit = TRUE` plus `req(isTRUE(...))` on the
-      finalize observer, and NULL guards on `holiday_windows()` and `compiled_holidays()`.
-- [x] *(done)* Replace `library(pacman); p_load(...)` with plain `library()` calls, so a missing package fails
-      clearly instead of installing at start-up.
-- [x] *(done)* Add a guarded UTF-8 locale line at the top of `app.R` (G1) so emoji labels never render as
-      `<f0><9f>…` bytes.
-- [x] *(done)* Show a clear message when the hold-out window is ≥ the data length (F2). The bundled demo data
-      currently fails with default settings.
-- [x] *(done, owner-approved)* fix the Prophet horizon/frequency mismatch in `helpers/modeling_functions.R`
-      (F1: a 24-month request currently forecasts 13.8 years). It's app-level code, but it changes
-      forecast output.
+### Deployment stability (carried over)
+- [ ] *(Needs Connect Cloud access.)* **Deploy from a `deploy` branch or tag**, promoted only after CI is
+      green, so a bad manifest can't take the live app down. Roll back by reverting one commit.
+- [ ] *(Needs Connect Cloud access.)* **Collect the Connect Cloud build/runtime log** of the first v0.8.0
+      deploy and attach it to the deploy runbook.
 
 ---
 
-## Next Release
+## Next Release (v0.8.x)
 
-### Shiny UX refinement
-- [x] *(done)* Holidays clean-up batch (H3–H19): sign hint and `max = 0` on the lower window, one import heading
-      instead of six, distinct verbs instead of four kinds of "Finalize", an action button instead of the
-      finalize checkbox, `sep = ""` on the year slider, help text explaining when manual entries are
-      included, shorter sub-tab labels.
-- [x] *(done)* Data Import (D1–D7): fix the 30 MB note overlapping the button, captions for the import-method
-      icons, remove or qualify *Hourly*, rename *Aggregation Frequency*.
-- [x] *(done, except F7 silent buttons: see Error handling)* Forecast / ARIMA / SARIMA (F3–F7, A1–A4): hold-out control placed above *Generate Forecast* and
-      named consistently, readable axis labels and dates, a "no seasonal terms found" note on SARIMA.
-- [x] *(done; Model Guide demo uncertainty toggle M1/M2 fixed too)* Global: remove duplicate `📥` icons from download buttons, one product name and version (G3),
-      update the "free ~1GB Shiny Server" wording (G4).
-- [x] *(done)* Remove `shinyBS` (Bootstrap 3 only; raises a JS error on every page under bslib/Bootstrap 5).
-- [x] *(done)* Remove the inline tab-fade CSS that forces every hidden tab to render eagerly (G2).
+### Small UX improvements (stay bare basics)
+- [ ] Use real dates on the plot's x-axis when a date column is chosen (currently period numbers; the
+      table already shows dates).
+- [ ] Optional hold-out check: hold back the last *n* points and show test-set accuracy next to the
+      training accuracy.
+- [ ] Suggest the seasonal period from the detected date step (7 for daily, 12 for monthly, 4 for
+      quarterly) instead of defaulting to 1.
+- [ ] Accept Excel uploads only if users ask for it (would add `readxl`; weigh against the
+      three-package rule).
+- [ ] Show the app version and git SHA on the About tab, so a live deploy can be matched to a commit.
 
-### Error handling
-- [x] *(done)* Replace silent `req()` no-ops on buttons (Evaluate, Plotly, Fit) with `validate()` messages or
-      notifications.
-- [x] *(done)* Wrap the ARIMA and SARIMA fits in `tryCatch()` with user-facing notifications, as the Prophet
-      path already does.
-
-### Logging and diagnostics
-- [x] *(done: `helpers/app_feedback.R`)* Log one line per key step to stderr, which Connect Cloud captures: session start, dataset
-      rows/date range, model fit start/end with duration, caught errors.
-- [x] *(done)* At start-up, log R version, locale and the versions of shiny/prophet/rstan/StanHeaders, so
-      version skew shows up in the deployment log.
-
-### Automated testing
-- [ ] `testthat` tests for `helpers/` *(forecast length/step done in `tests/testthat/test-forecast-horizon.R`; rest open)*: forecast length and step, holiday-window sign, empty-holiday path,
-      test-window ≥ data length, hourly aggregation.
-- [x] *(done: `tests/testthat/test-app-smoke.R`)* A `shinytest2` (or Playwright) **smoke test** of the full demo flow: import → process → holidays
-      (including *Apply Window Settings*) → forecast → ARIMA → SARIMA. It fails on any disconnect or page
-      error.
-
-### CI/CD
-- [x] *(done, as the test job of `hosted-app.yaml`)* New workflow `app-check.yaml`, triggered on changes to `app.R`, `helpers/`, `server/`, `ui/`,
-      `module/`, `www/`: install deps from P3M, run helper tests and the smoke test.
-- [x] *(done, as the manifest job of `hosted-app.yaml`: regenerates after green tests and commits)* New workflow `deploy-manifest.yaml`.
+### Accessibility
+- [ ] Contrast check of the sepia palette (white navbar text on tan `#a67c52`, muted footer text),
+      labelled inputs, keyboard navigation of the sidebar.
 
 ---
 
 ## Medium-Term
 
 ### Dependency management
-- [ ] Trim app dependencies to what the code uses. Decide the pending plotly question (opt-in toggle
-      vs. removal) from `ROADMAP_v0.7.md`.
+- [x] ~~Trim app dependencies to what the code uses; decide the plotly question~~ — done in v0.8.0
+      (shiny, bslib, forecast only; plotly removed).
 - [ ] Use `renv` for local/CI parity only; keep `manifest.json` as Connect Cloud's single source of truth.
-- [ ] Scheduled monthly CI run: regenerate the manifest against a fresh snapshot, run the smoke test,
-      and report drift before it reaches a deploy.
-- [ ] Add a CI check, or a documented list, for divergence between `helpers/*.R` and their
-      `forecastsuite/R/*` counterparts. The Prophet defect already exists in both copies.
+- [ ] Scheduled monthly CI run: regenerate the manifest against a fresh snapshot, run the tests, and
+      report drift before it reaches a deploy.
 
 ### Documentation
 - [ ] A deploy runbook in README: how the manifest is produced, how to promote and roll back, how to
       read the Connect Cloud logs, the known failure signatures and their fixes.
-- [ ] Merge `UPDATE_LOG_v0.6.md` and the versioned roadmap into one `NEWS.md` and this file; align
-      version numbers across README, footer and title.
-- [ ] `CONTRIBUTING.md`: the "package is protected" rule, how to run tests and the smoke test locally,
-      line-ending policy (`.gitattributes` with `* text=auto`), so Windows checkouts stop producing
-      CRLF-skewed manifests.
-
-### User onboarding
-- [ ] A **Load demo data** button on the Data tab (bundled CSV, sensible defaults), so first-time users
-      reach a working forecast in one click.
-- [ ] A short "how holidays flow" diagram or help panel on the Holidays tab (import → build list →
-      windows → use for forecasting).
-- [ ] An About/Diagnostics panel showing app version, git SHA, R and key package versions.
+- [ ] Merge `UPDATE_LOG_v0.6.md` and `ROADMAP_v0.7.md` into one `NEWS.md` and this file; record v0.8.0
+      there.
+- [ ] `CONTRIBUTING.md`: the "package is protected" and "app stays bare basics" rules, how to run the
+      tests locally, line-ending policy (`.gitattributes` with `* text=auto`).
+- [ ] Move or archive `docs/audit/2026-11-03-deployment-ui-audit.md` as historical: most of its
+      findings were about the removed tabs.
 
 ---
 
 ## Long-Term
 
-- [ ] Re-evaluate whether the hosted app should depend on a CRAN release of `forecastsuite` instead of
-      copied helpers. Do this only if it reduces maintenance without adding deploy risk; it's not a
-      reason to change the package.
-- [ ] Namespace Holiday/Forecast UI inputs inside proper Shiny modules. Inputs are currently global IDs
-      shared across tabs, which causes hidden cross-tab dependencies.
 - [ ] Load test with `shinyloadtest` to size the Connect Cloud tier and set per-session memory
       expectations.
-- [ ] Accessibility pass: labelled icon buttons, colour contrast of the sepia theme, keyboard navigation
-      of the import panel.
+- [ ] Consider a "Try it in forecastsuite" export: download the uploaded series plus a short R script
+      that reproduces the fit with `forecastsuite`.
+
+---
+
+## Completed in v0.7.x (old multi-tab app, since replaced)
+
+Kept as history. Most of this code was removed in v0.8.0; the deployment, CI, logging and testing
+approach carried over.
+
+- [x] Regenerate `manifest.json` on Linux in CI from one dated P3M snapshot with R 4.5
+      (`hosted-app.yaml` + `generate_manifest.R`).
+- [x] Bundle hygiene: `.rscignore` rewritten in rsconnect's exact-name syntax.
+- [x] Holidays session crash (H1/H2), plain `library()` calls instead of `pacman`, UTF-8 locale guard
+      (G1), hold-out ≥ data-length message (F2), Prophet horizon/frequency fix (F1).
+- [x] Holidays, Data Import, Forecast/ARIMA/SARIMA and global UX clean-ups (H3–H19, D1–D7, F3–F7,
+      A1–A4, G2–G4, M1/M2); `shinyBS` and the tab-fade CSS removed.
+- [x] Silent buttons replaced with messages; ARIMA/SARIMA fits wrapped in `tryCatch()`.
+- [x] Stderr logging of key steps and start-up versions.
+- [x] Headless-browser smoke test and CI test job.
+
+### Superseded by v0.8.0 (no longer applicable)
+- Helper unit tests for holiday windows, empty-holiday path and hourly aggregation; a CI divergence
+  check between `helpers/*.R` and `forecastsuite/R/*` (the helpers are gone).
+- Load-demo-data button (demo data is now the default selection), holidays flow diagram, namespacing
+  Holiday/Forecast inputs into modules.
+- Depending on a CRAN release of `forecastsuite` instead of copied helpers: resolved by removing the
+  helpers and pointing users to the CRAN package from the About tab.
 
 ---
 
 ## Deferred / out of scope for this repository roadmap
 
-These items from `ROADMAP_v0.7.md` are feature or forecasting-engine work. They should be reconsidered
-only after the Immediate and Next Release items are done:
-manual/hybrid changepoints, auto-highlighting the best prior, custom evaluation windows,
-`data.table`/`arrow` migration, time-zone adjustment for hourly data, smarter frequency detection,
-standalone binaries. Package-specific items stay in `forecastsuite/ROADMAP.md`.
+Forecasting-engine features from `ROADMAP_v0.7.md` (manual/hybrid changepoints, auto-highlighting the
+best prior, custom evaluation windows, `data.table`/`arrow` migration, time-zone adjustment for hourly
+data, smarter frequency detection, standalone binaries) belong in `forecastsuite/ROADMAP.md`, not in
+the bare-basics hosted app.

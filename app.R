@@ -1,10 +1,13 @@
-# The UI files under ui/, module/ and server/ contain UTF-8 emoji and are
-# read with source(), which decodes them using the session's locale. In a
-# non-UTF-8 locale (e.g. a hosting container started with LANG unset, i.e.
-# "C"/"POSIX") every emoji renders as raw bytes such as "<f0><9f><93><98>".
-# Switch the character-type locale to UTF-8 when it isn't already, before
-# anything is source()d. (source(encoding = "UTF-8") is NOT a substitute:
-# under a POSIX locale it fails to parse these files at all.)
+# Forecast Dashboard -- bare-basics hosted app for Posit Connect.
+#
+# Deliberately minimal: load a series, fit ARIMA or ETS, see the forecast.
+# Only three packages (shiny, bslib, forecast), so it starts quickly on
+# Connect's free tier. For the full toolkit (Prophet, TBATS, NNETAR,
+# Holt-Winters, LSTM, ensembles, cross-validation, grouping, ...) install
+# the forecastsuite package from CRAN -- see the About tab.
+
+# Switch to a UTF-8 character locale if the host started R without one, so
+# the emoji in the UI never render as raw bytes like "<f0><9f><93><88>".
 if (!isTRUE(l10n_info()[["UTF-8"]])) {
   for (utf8_locale in c("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8")) {
     if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", utf8_locale)))) break
@@ -12,189 +15,217 @@ if (!isTRUE(l10n_info()[["UTF-8"]])) {
   rm(utf8_locale)
 }
 
-# Plain library() calls, not pacman::p_load(): p_load() silently tries to
-# INSTALL any missing package at app start-up, which on a hosted runtime
-# turns a missing dependency into a slow network install inside the start-up
-# timeout instead of a clear "there is no package called ..." error.
+# Plain library() calls: a missing package fails with a clear error instead
+# of an install at start-up. CI (.github/workflows/hosted-app.yaml) and
+# generate_manifest.R read this list, so keep one package per line.
 library(shiny)
-library(tibble)
-library(shinyjs)
-library(DT)
 library(bslib)
-library(datamods)
-library(dplyr)
-library(lubridate)
-library(ggplot2)
-library(prophet)
-library(plotly)
-library(shinycssloaders)
-library(tidyr)
-library(colourpicker)
-library(zoo)
 library(forecast)
-library(stringr)
-library(readxl)
 
-# Shiny's 5MB upload default is too small for a real-world dataset export;
-# raise it and let datamods' own upload-failure notification surface the
-# (now much larger) limit instead of a silent, unexplained failure.
 options(shiny.maxRequestSize = 30 * 1024^2)
 
-# 🎨 Sepia theme
-# local = FALSE: let the browser fetch the font from Google Fonts instead of
-# having the R server download/self-host it at startup (bslib's default).
-# Connect Cloud's container can't reach fonts.googleapis.com from inside its
-# own runtime sandbox, so a local download here times out and crashes the
-# app before it ever serves a page -- moving the fetch client-side avoids
-# that entirely.
-sepia_theme <- bs_theme(
-  version = 5,
-  base_font = font_google("Noto Serif", local = FALSE)
-)
+`%||%` <- function(a, b) if (is.null(a)) b else a
 
+# One timestamped line per key event on stderr, which Posit Connect captures
+# in the app's log; search it for "[forecast-dashboard".
+app_log <- function(..., session = NULL) {
+  token <- if (!is.null(session$token)) substr(session$token, 1, 6) else "app"
+  message(sprintf("[forecast-dashboard %s %s] %s",
+                  format(Sys.time(), "%Y-%m-%d %H:%M:%S"), token, paste0(...)))
+}
+app_log("start-up: ", R.version.string, "; UTF-8=", isTRUE(l10n_info()[["UTF-8"]]), "; ",
+        paste(sprintf("%s %s", c("shiny", "bslib", "forecast"),
+                      vapply(c("shiny", "bslib", "forecast"), function(p) as.character(utils::packageVersion(p)), "")),
+              collapse = ", "))
 
-footer_ui <- tags$div(
-  style = "text-align: center; margin-top: 30px; padding: 10px;",
-  tags$p(style = "font-size:13px; color:#555;",
-         HTML("📦 <strong>Forecast Dashboard v0.7.0</strong> &nbsp; | &nbsp; by Dr. Mukul Maheshwari")),
-  tags$p(style = "font-size:12px; color:#aaa; margin-top: -8px;",
-         HTML("🔍 Powered in part by Microsoft Copilot for design guidance & diagnostics"))
-)
+example_path <- "data/daily-total-female-births.csv"
+cran_url     <- "https://cran.r-project.org/package=forecastsuite"
+github_url   <- "https://github.com/SpaRroW410/Forecast_dashboard/tree/main/forecastsuite"
 
-# 📁 Load helpers
-source("helpers/data_utils.R", local = TRUE)
-source("helpers/modeling_functions.R", local = TRUE)
-source("helpers/plot_utils.R", local = TRUE)
-source("helpers/metric_utils.R", local = TRUE)
-source("helpers/holidays_helpers.R", local = TRUE)
-source("helpers/recommend_utils.R", local = TRUE)
-source("helpers/app_feedback.R", local = TRUE)
-
-log_startup_environment()
-
-# 📦 Load modules
-source("module/import_panel_module.R", local = TRUE)
-
-# 🧩 Load UI tabs
-tab1 <- source("ui/ui_tab1_import.R", local = TRUE)$value
-tab2 <- source("ui/ui_tab2_holidays.R", local = TRUE)$value
-tab3 <- source("ui/ui_tab3_forecast.R", local = TRUE)$value
-tab4 <- source("ui/ui_tab4_arima.R", local = TRUE)$value
-tab4b <- source("ui/ui_tab_sarima.R", local = TRUE)$value
-tab5 <- source("ui/model_guides.R", local = TRUE)$value
-tab6 <- source("ui/ui_tab_app_guide.R", local = TRUE)$value
-
-# 🖼️ UI
-ui <- fluidPage(
-  useShinyjs(),
-  tags$head(
-    # (A custom tab-fade rule used to live here. It forced inactive tab panes
-    # to `display: block`, so Shiny treated every hidden tab as visible and
-    # rendered all of them eagerly, defeating the memory-saving opt-in
-    # design. Bootstrap 5 already fades tabs.)
-    tags$link(rel = "stylesheet", href = "styles.css")
-  ),
-  
-  theme = sepia_theme,
-  
-  # ⏳ Full-page loading screen
-  div(
-    id = "loading_screen",
-    style = "
-      position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background-color: #fdf6e3;
-      z-index: 9999;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-direction: column;
-      font-family: 'Noto Serif', serif;
-    ",
-    withSpinner(
-      tagList(
-        h3("Loading Forecast Dashboard...", style = "color: #5c4033; margin-bottom: 20px;")
-      ),
-      type = 4,
-      color = "#8B4513"
-    )
-  ),
-  
-  titlePanel("📈 Forecast Dashboard", windowTitle = "Forecast Dashboard"),
-  
-  tabsetPanel(
-    id = "main_tabs",
-    tab1,
-    tab2,
-    tab3,
-    tab4,
-    tab4b,
-    tab5,
-    tab6
-  ),
-  footer_ui
-)
-
-# 🧠 Server
-source("server/server_data_import.R", local = TRUE)
-source("server/server_holidays.R", local = TRUE)
-source("server/server_forecast.R", local = TRUE)
-source("server/server_arima.R", local = TRUE)
-source("server/server_sarima.R", local = TRUE)
-source("server/model_guide_server.R", local = TRUE)
-
-server <- function(input, output, session) {
-  app_log("session started", session = session)
-  session$onSessionEnded(function() app_log("session ended", session = session))
-
-  # 🔄 Run data import module
-  data_import <- data_import_server(input, output, session)
-  
-  # ⏳ Hide loading screen once UI is initialized
-  observe({
-    shinyjs::runjs("
-      setTimeout(function() {
-        Shiny.setInputValue('ui_ready', true);
-      }, 1000);
-    ")
-  })
-  
-  observeEvent(input$ui_ready, {
-    shinyjs::hide("loading_screen", anim = TRUE, animType = "fade", time = 1)
-  })
-  
-  # 🚫 Hide downstream tabs initially
-  hideTab("main_tabs", "holiday_tab")
-  hideTab("main_tabs", "forecast_tab")
-  hideTab("main_tabs", "arima_tab")
-  hideTab("main_tabs", "sarima_tab")
-
-  # ✅ Show tabs and initialize modules when data is ready
-  observeEvent(data_import$is_ready(), {
-    if (data_import$is_ready()) {
-      showTab("main_tabs", "holiday_tab")
-      showTab("main_tabs", "forecast_tab")
-      showTab("main_tabs", "arima_tab")
-      showTab("main_tabs", "sarima_tab")
-
-      # Only initialize holidays module if dataset is valid
-      req(data_import$dataset())
-      final_holidays_reactive <- holidays_server(input, output, session, data_import$dataset)
-
-      # Only initialize forecast module if holidays are ready
-      forecast_server(input, output, session, data_import$dataset, final_holidays_reactive)
-
-      # ARIMA (non-seasonal order search) and SARIMA (seasonal) each fit and
-      # plot independently -- essential functions only, no cross-model compare.
-      arima_server(input, output, session, data_import$dataset)
-      sarima_server(input, output, session, data_import$dataset)
-    }
-      })
-  
-  # 📘 Always-on model guide tab
-  model_guide_server(input, output, session)
+# Pick the column that parses as dates for most rows; NULL if none do.
+guess_date_col <- function(df) {
+  ok <- vapply(df, function(x) {
+    d <- suppressWarnings(as.Date(as.character(x), tryFormats = c("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"), optional = TRUE))
+    mean(!is.na(d))
+  }, numeric(1))
+  if (max(ok) > 0.5) names(df)[which.max(ok)] else NULL
 }
 
+# Sepia theme (same palette and font as the previous dashboard).
+# local = FALSE: the browser fetches Noto Serif from Google Fonts; Connect
+# Cloud's container can't reach fonts.googleapis.com at startup, so a
+# server-side download would time out and crash the app.
+sepia_theme <- bs_theme(
+  version = 5,
+  bg = "#f4ecd8",
+  fg = "#4b3621",
+  primary = "#4b3621",
+  secondary = "#a67c52",
+  base_font = font_google("Noto Serif", local = FALSE),
+  "navbar-bg" = "#a67c52",
+  "card-bg" = "#fbf6ea",
+  "card-cap-bg" = "#efe3c8"
+)
 
-# 🚀 Launch app
-shinyApp(ui = ui, server = server)
+ui <- page_navbar(
+  title = "📈 Forecast Dashboard",
+  fillable = FALSE,
+  theme = sepia_theme,
+  header = tags$head(tags$style(HTML("
+    nav.navbar, nav.navbar.navbar-default, nav.navbar.navbar-inverse { background-color: #a67c52 !important; border-color: #a67c52 !important; }
+    .navbar .navbar-brand { color: #fff !important; }
+    .navbar .nav-link { color: #fff !important; font-weight: bold; }
+    .navbar .nav-link.active { color: #f4ecd8 !important; background-color: #4b3621; border-radius: 4px; }
+    .navbar .nav-link:hover { color: #f4ecd8 !important; }
+    h4, .card-header { color: #5c4033; font-weight: bold; }
+  "))),
+
+  nav_panel(
+    "Forecast",
+    layout_sidebar(
+      sidebar = sidebar(
+        width = 300,
+        radioButtons("source", "Data", c("Example: daily female births" = "example", "Upload CSV" = "upload")),
+        conditionalPanel(
+          "input.source == 'upload'",
+          fileInput("file", NULL, accept = c(".csv", "text/csv"))
+        ),
+        uiOutput("col_pickers"),
+        numericInput("freq", "Seasonal period (1 = none, 7 = weekly on daily data, 12 = monthly)", 1, min = 1, step = 1),
+        selectInput("model", "Model", c("Auto ARIMA" = "arima", "ETS (exponential smoothing)" = "ets")),
+        numericInput("h", "Forecast horizon (periods)", 30, min = 1, max = 1000, step = 1),
+        actionButton("fit", "Fit forecast", class = "btn-primary w-100")
+      ),
+      card(card_header("Forecast"), plotOutput("plot", height = "420px")),
+      layout_columns(
+        card(card_header("Model summary"), verbatimTextOutput("summary")),
+        card(
+          card_header("Forecast values"),
+          downloadButton("download", "Download CSV", class = "btn-sm mb-2"),
+          div(style = "max-height: 360px; overflow-y: auto;", tableOutput("table"))
+        )
+      )
+    )
+  ),
+
+  nav_panel(
+    "About",
+    div(
+      class = "container", style = "max-width: 760px; padding-top: 1rem;",
+      h2("About"),
+      p("A bare-basics hosted forecasting app: load a time series, fit an automatic ARIMA or ETS model with the ",
+        a("forecast", href = "https://cran.r-project.org/package=forecast", target = "_blank"),
+        " package, and download the predictions."),
+
+      h3("Want the full toolkit? Install forecastsuite"),
+      p(strong("forecastsuite"), " is the companion R package, available on CRAN. It runs locally with no hosting limits and adds ",
+        "Prophet, SARIMA with manual orders, TBATS, NNETAR, Holt-Winters, optional LSTM, model comparison, ensembles, ",
+        "rolling-origin cross-validation, grouped series with reconciliation, residual diagnostics and project save/load."),
+      tags$pre(HTML('install.packages("forecastsuite")\nforecastsuite::run_app()')),
+      p(
+        a("forecastsuite on CRAN", href = cran_url, target = "_blank", class = "btn btn-primary me-2"),
+        a("Source on GitHub", href = github_url, target = "_blank", class = "btn btn-outline-secondary")
+      ),
+      p("Development version: ", code('remotes::install_github("SpaRroW410/Forecast_dashboard", subdir = "forecastsuite")')),
+
+      tags$hr(),
+      p(class = "text-muted small", "By Dr. Mukul Maheshwari. Example data: Daily Female Births (Jason Brownlee).")
+    )
+  )
+)
+
+server <- function(input, output, session) {
+  app_log("session start", session = session)
+  session$onSessionEnded(function() app_log("session end", session = session))
+
+  raw_data <- reactive({
+    if (input$source == "example") {
+      read.csv(example_path, stringsAsFactors = FALSE)
+    } else {
+      req(input$file)
+      tryCatch(
+        read.csv(input$file$datapath, stringsAsFactors = FALSE, check.names = FALSE),
+        error = function(e) validate(need(FALSE, paste("Could not read CSV:", conditionMessage(e))))
+      )
+    }
+  })
+
+  output$col_pickers <- renderUI({
+    df <- raw_data()
+    num_cols <- names(df)[vapply(df, is.numeric, logical(1))]
+    validate(need(length(num_cols) > 0, "The file has no numeric column to forecast."))
+    tagList(
+      selectInput("date_col", "Date column (optional, for the x-axis)", c("(none)" = "", names(df)),
+                  selected = guess_date_col(df) %||% ""),
+      selectInput("value_col", "Value column", num_cols, selected = tail(num_cols, 1))
+    )
+  })
+
+  fit <- eventReactive(input$fit, {
+    df <- raw_data()
+    req(input$value_col %in% names(df))
+    y <- df[[input$value_col]]
+    validate(need(sum(!is.na(y)) >= 10, "Need at least 10 non-missing values to fit a model."))
+    freq <- max(1, round(input$freq %||% 1))
+    validate(need(freq == 1 || length(y) >= 2 * freq, "Need at least two full seasonal periods for that seasonal period."))
+    y_ts <- ts(y, frequency = freq)
+    h <- max(1, round(input$h %||% 30))
+
+    t0 <- Sys.time()
+    app_log("fit ", input$model, ": n=", length(y), ", period=", freq, ", h=", h, session = session)
+    model <- withProgress(message = "Fitting model...", {
+      tryCatch(
+        if (input$model == "arima") auto.arima(y_ts) else ets(y_ts),
+        error = function(e) {
+          app_log("ERROR fit ", input$model, ": ", conditionMessage(e), session = session)
+          validate(need(FALSE, paste("Model failed:", conditionMessage(e))))
+        }
+      )
+    })
+    app_log("fit done in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1), "s", session = session)
+    fc <- forecast(model, h = h)
+
+    # Future dates for the table, if a date column was chosen and parses.
+    dates <- NULL
+    if (nzchar(input$date_col %||% "") && input$date_col %in% names(df)) {
+      d <- suppressWarnings(as.Date(as.character(df[[input$date_col]]), optional = TRUE))
+      d <- d[!is.na(d)]
+      if (length(d) >= 2) {
+        step <- as.numeric(stats::median(diff(sort(d))))
+        dates <- max(d) + step * seq_len(h)
+      }
+    }
+
+    out <- data.frame(
+      period = if (is.null(dates)) seq_len(h) else format(dates),
+      forecast = round(as.numeric(fc$mean), 3),
+      lo80 = round(as.numeric(fc$lower[, 1]), 3), hi80 = round(as.numeric(fc$upper[, 1]), 3),
+      lo95 = round(as.numeric(fc$lower[, 2]), 3), hi95 = round(as.numeric(fc$upper[, 2]), 3),
+      check.names = FALSE
+    )
+    list(model = model, fc = fc, table = out)
+  })
+
+  output$plot <- renderPlot({
+    validate(need(input$fit > 0, "Pick your data and click \"Fit forecast\"."))
+    plot(fit()$fc, main = fit()$fc$method, xlab = "Period", ylab = input$value_col,
+         col.main = "#4b3621", col.lab = "#4b3621", fcol = "#8B4513", shadecols = c("#d9c4a0", "#c4a77d"))
+  }, bg = "transparent")
+
+  output$summary <- renderPrint({
+    req(fit())
+    m <- fit()$model
+    print(m)
+    cat("\nTraining-set accuracy:\n")
+    print(t(round(accuracy(m), 3)))
+  })
+
+  output$table <- renderTable(fit()$table, striped = TRUE, spacing = "xs")
+
+  output$download <- downloadHandler(
+    filename = function() paste0("forecast-", Sys.Date(), ".csv"),
+    content = function(file) write.csv(fit()$table, file, row.names = FALSE)
+  )
+}
+
+shinyApp(ui, server)

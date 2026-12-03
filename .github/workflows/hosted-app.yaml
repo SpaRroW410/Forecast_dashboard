@@ -15,11 +15,6 @@ on:
   push:
     paths:
       - "app.R"
-      - "helpers/**"
-      - "server/**"
-      - "ui/**"
-      - "module/**"
-      - "www/**"
       - "data/**"
       - "tests/**"
       - "generate_manifest.R"
@@ -28,11 +23,6 @@ on:
   pull_request:
     paths:
       - "app.R"
-      - "helpers/**"
-      - "server/**"
-      - "ui/**"
-      - "module/**"
-      - "www/**"
       - "data/**"
       - "tests/**"
       - "generate_manifest.R"
