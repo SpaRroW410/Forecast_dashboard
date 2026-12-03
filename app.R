@@ -6,6 +6,18 @@
 # Holt-Winters, LSTM, ensembles, cross-validation, grouping, ...) install
 # the forecastsuite package from CRAN -- see the About tab.
 
+# Switch to a UTF-8 character locale if the host started R without one, so
+# the emoji in the UI never render as raw bytes like "<f0><9f><93><88>".
+if (!isTRUE(l10n_info()[["UTF-8"]])) {
+  for (utf8_locale in c("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8")) {
+    if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", utf8_locale)))) break
+  }
+  rm(utf8_locale)
+}
+
+# Plain library() calls: a missing package fails with a clear error instead
+# of an install at start-up. CI (.github/workflows/hosted-app.yaml) and
+# generate_manifest.R read this list, so keep one package per line.
 library(shiny)
 library(bslib)
 library(forecast)
@@ -13,6 +25,18 @@ library(forecast)
 options(shiny.maxRequestSize = 30 * 1024^2)
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
+
+# One timestamped line per key event on stderr, which Posit Connect captures
+# in the app's log; search it for "[forecast-dashboard".
+app_log <- function(..., session = NULL) {
+  token <- if (!is.null(session$token)) substr(session$token, 1, 6) else "app"
+  message(sprintf("[forecast-dashboard %s %s] %s",
+                  format(Sys.time(), "%Y-%m-%d %H:%M:%S"), token, paste0(...)))
+}
+app_log("start-up: ", R.version.string, "; UTF-8=", isTRUE(l10n_info()[["UTF-8"]]), "; ",
+        paste(sprintf("%s %s", c("shiny", "bslib", "forecast"),
+                      vapply(c("shiny", "bslib", "forecast"), function(p) as.character(utils::packageVersion(p)), "")),
+              collapse = ", "))
 
 example_path <- "data/daily-total-female-births.csv"
 cran_url     <- "https://cran.r-project.org/package=forecastsuite"
@@ -111,6 +135,9 @@ ui <- page_navbar(
 )
 
 server <- function(input, output, session) {
+  app_log("session start", session = session)
+  session$onSessionEnded(function() app_log("session end", session = session))
+
   raw_data <- reactive({
     if (input$source == "example") {
       read.csv(example_path, stringsAsFactors = FALSE)
@@ -144,12 +171,18 @@ server <- function(input, output, session) {
     y_ts <- ts(y, frequency = freq)
     h <- max(1, round(input$h %||% 30))
 
+    t0 <- Sys.time()
+    app_log("fit ", input$model, ": n=", length(y), ", period=", freq, ", h=", h, session = session)
     model <- withProgress(message = "Fitting model...", {
       tryCatch(
         if (input$model == "arima") auto.arima(y_ts) else ets(y_ts),
-        error = function(e) validate(need(FALSE, paste("Model failed:", conditionMessage(e))))
+        error = function(e) {
+          app_log("ERROR fit ", input$model, ": ", conditionMessage(e), session = session)
+          validate(need(FALSE, paste("Model failed:", conditionMessage(e))))
+        }
       )
     })
+    app_log("fit done in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1), "s", session = session)
     fc <- forecast(model, h = h)
 
     # Future dates for the table, if a date column was chosen and parses.
