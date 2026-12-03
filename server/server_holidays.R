@@ -1,43 +1,63 @@
 source("helpers/holidays_helpers.R", local = TRUE)
 
 holidays_server <- function(input, output, session, dataset) {
+  # Empty-table constructors: working state is reset to these (never NULL), so
+  # every observer below can rely on getting a data frame back.
+  empty_holidays <- function() tibble(ds = as.Date(character()), holiday = character())
+  empty_windows  <- function() tibble(holiday = character(), lower_window = integer(), upper_window = integer())
+
   movable_holidays    <- import_panel_server("hol")
-  manual_fixed        <- reactiveVal(tibble(ds = as.Date(character()), holiday = character()))
-  manual_movable      <- reactiveVal(tibble(ds = as.Date(character()), holiday = character()))
-  compiled_holidays   <- reactiveVal(tibble(ds = as.Date(character()), holiday = character()))
-  holiday_windows     <- reactiveVal(tibble(holiday = character(), lower_window = integer(), upper_window = integer()))
+  manual_fixed        <- reactiveVal(empty_holidays())
+  manual_movable      <- reactiveVal(empty_holidays())
+  compiled_holidays   <- reactiveVal(empty_holidays())
+  holiday_windows     <- reactiveVal(empty_windows())
+  # NULL until the user finalizes a non-empty holiday list; the forecast tab
+  # treats NULL as "forecast without holidays".
   final_holidays      <- reactiveVal(NULL)
   
   # 🗂 Column mapping (restored)
   output$movable_date_col <- renderUI({
     req(movable_holidays())
-    selectInput("date_col", "Date Column (ds):", choices = names(movable_holidays()))
+    selectInput("date_col", "Date column:", choices = names(movable_holidays()))
   })
   
   output$movable_label_col <- renderUI({
     req(movable_holidays())
-    selectInput("label_col", "Label Column (holiday):", choices = names(movable_holidays()))
+    # Default to the second column: the example file (and most holiday lists)
+    # put the date first and the name second, and defaulting both pickers to
+    # the first column silently named every imported holiday after its date.
+    cols <- names(movable_holidays())
+    selectInput("label_col", "Holiday name column:", choices = cols,
+                selected = if (length(cols) >= 2) cols[2] else cols[1])
   })
   
-  # ✅ Finalize Movable Holidays
+  # ➕ Add imported (movable) holidays to the working list
   observeEvent(input$finalize_movable, {
-    req(movable_holidays(), input$date_col, input$label_col)
-    showNotification("⏳ Finalizing movable holidays...", type = "default", duration = 2)
-    
-    df <- parse_movable_holidays(movable_holidays(), input$date_col, input$label_col)
+    if (!notify_unless(!is.null(movable_holidays()),
+                       "Import a holiday file first: click \"Add holidays from a file…\" and then \"Import data\".")) return()
+    req(input$date_col, input$label_col)
+    showNotification("⏳ Adding imported holidays...", type = "default", duration = 2)
+
+    # A date column that isn't dates makes as.Date() throw, which used to end
+    # the session; explain instead. Zero parsed rows gets its own message.
+    df <- try_notify(parse_movable_holidays(movable_holidays(), input$date_col, input$label_col),
+                     sprintf("The column \"%s\" could not be read as dates (expected e.g. 2024-01-26). Choose the date column", input$date_col),
+                     session = session)
+    if (is.null(df)) return()
+    if (!notify_unless(nrow(df) > 0, sprintf("No valid dates were found in the column \"%s\" (expected e.g. 2024-01-26).", input$date_col))) return()
     compiled_holidays(bind_rows(compiled_holidays(), df) %>% distinct())
-    
+
     showModal(modalDialog(
-      title = "✅ Movable Holidays Added",
-      "Your movable holidays have been successfully validated and added to the combined list.",
+      title = "✅ Imported holidays added",
+      sprintf("%d holiday dates from your file were added to the working holiday list. Review it on step 4.", nrow(df)),
       easyClose = TRUE,
       footer = modalButton("OK")
     ))
   })
   
-  # 🧮 Compile Sundays + Fixed Holidays
+  # 🧮 Build the working list from Sundays + fixed holidays + manual entries
   observeEvent(input$compile_fixed_holidays, {
-    showNotification("⏳ Compiling Sundays and Fixed Holidays...", type = "default", duration = 2)
+    showNotification("⏳ Building the holiday list...", type = "default", duration = 2)
     req(input$use_holiday_effects == "yes", dataset())
     
     ds_col <- dataset()$ds
@@ -71,8 +91,9 @@ holidays_server <- function(input, output, session, dataset) {
     )
     
     showModal(modalDialog(
-      title = "✅ Holidays Compiled",
-      "Your selected Sundays and fixed holidays have been compiled successfully.",
+      title = "✅ Holiday list built",
+      sprintf("The working holiday list now has %d holiday dates (Sundays, fixed holidays and manual entries). Review it on step 4.",
+              nrow(compiled_holidays())),
       easyClose = TRUE,
       footer = modalButton("OK")
     ))
@@ -80,7 +101,8 @@ holidays_server <- function(input, output, session, dataset) {
   
   # ➕ Manual Entry
   observeEvent(input$add_manual, {
-    req(input$manual_date, trimws(input$manual_label) != "")
+    req(input$manual_date)
+    if (!notify_unless(isTruthy(trimws(input$manual_label)), "Enter a holiday name.")) return()
     type <- input$manual_type
     date <- input$manual_date
     label <- input$manual_label
@@ -109,8 +131,17 @@ holidays_server <- function(input, output, session, dataset) {
   
   # 📌 Apply Window Settings
   observeEvent(input$apply_window, {
-    req(input$window_label)
-    updated <- holiday_windows() %>%
+    if (!notify_unless(isTruthy(input$window_label),
+                       "Build the holiday list first (🧮 Build holiday list on step 1); windows apply to holidays in that list.")) return()
+    # Prophet requires lower_window <= 0 and upper_window >= 0; catch a
+    # positive "days before" here instead of failing later at forecast time.
+    if (!is.numeric(input$lower_window) || is.na(input$lower_window) || input$lower_window > 0 ||
+        !is.numeric(input$upper_window) || is.na(input$upper_window) || input$upper_window < 0) {
+      showNotification("⚠️ Days before must be 0 or negative (e.g. -2 for two days before); days after must be 0 or positive.",
+                       type = "warning", duration = 8)
+      return()
+    }
+    updated <- (holiday_windows() %||% empty_windows()) %>%
       filter(holiday != input$window_label) %>%
       bind_rows(tibble(
         holiday = input$window_label,
@@ -128,38 +159,54 @@ holidays_server <- function(input, output, session, dataset) {
   # ✏️ Apply Label Edit
   observeEvent(input$apply_edit, {
     selected <- input$final_holiday_table_rows_selected
-    if (length(selected) == 1 && trimws(input$edit_label) != "") {
-      updated <- apply_label_edit(compiled_holidays(), selected, input$edit_label)
-      compiled_holidays(updated)
-    }
+    if (!notify_unless(length(selected) == 1, "Select one row in the working holiday list to rename.")) return()
+    if (!notify_unless(isTruthy(trimws(input$edit_label)), "Type the new name first.")) return()
+    compiled_holidays(apply_label_edit(compiled_holidays(), selected, input$edit_label))
   })
   
-  output$selected_holiday_info <- renderPrint({
+  output$selected_holiday_info <- renderText({
     selected <- input$final_holiday_table_rows_selected
     if (length(selected) == 1) {
       row <- compiled_holidays()[selected, ]
       paste("Selected:", format(row$ds, "%Y-%m-%d"), "-", row$holiday)
     } else {
-      "Select a row from the preview table to edit its label."
+      "Select a row in the table above to rename that holiday."
     }
   })
   
-  # ✅ Finalize Holidays
+  # ✅ Use the working list for forecasting ("finalize")
+  # ignoreInit: this used to be a checkbox whose initial FALSE value fired the
+  # observer at module start-up, wiping the working state to NULL, showing
+  # "finalized" on the Data tab and crashing "Apply window". It's now an
+  # action button; ignoreInit keeps start-up from ever counting as a click.
   observeEvent(input$confirm_finalize, {
-    final_holidays(apply_window_settings(compiled_holidays(), holiday_windows()))
-    compiled_holidays(NULL)
-    manual_fixed(NULL)
-    manual_movable(NULL)
-    holiday_windows(NULL)
+    holidays <- compiled_holidays() %||% empty_holidays()
+    if (nrow(holidays) == 0) {
+      showNotification(
+        "⚠️ The working holiday list is empty. Build it first with 🧮 Build holiday list on step 1. Forecasts run without holidays until a list is in use.",
+        type = "warning", duration = 10
+      )
+      return()
+    }
+    final_holidays(apply_window_settings(holidays, holiday_windows() %||% empty_windows()))
+    compiled_holidays(empty_holidays())
+    manual_fixed(empty_holidays())
+    manual_movable(empty_holidays())
+    holiday_windows(empty_windows())
     removeModal()
-    showNotification("✅ Final holiday list finalized.", type = "message")
-  })
+    app_log(sprintf("holiday list in use: %d dates, %d distinct holidays",
+                    nrow(final_holidays()), dplyr::n_distinct(final_holidays()$holiday)), session = session)
+    showNotification(
+      sprintf("✅ Holiday list in use for forecasting (%d holiday dates). It applies to the next forecast you generate.", nrow(final_holidays())),
+      type = "message"
+    )
+  }, ignoreInit = TRUE)
   
   # 📊 Holiday Summary Stats
   output$holiday_summary_stats <- renderPrint({
     df <- compiled_holidays() %||% tibble()
     if (nrow(df) == 0) {
-      cat("No holiday entries found.")
+      cat("The working holiday list is empty.")
     } else {
       summary_df <- df %>% count(holiday) %>% arrange(desc(n))
       print(summary_df)  # ← no extra arguments
@@ -180,8 +227,16 @@ holidays_server <- function(input, output, session, dataset) {
       arrange(desc(y))
     
     nonzero_ui <- tagList(
-      h5("📊 Holidays with Non-Zero Data"),
-      DT::datatable(nonzero_tbl, options = list(pageLength = 5, scrollX = TRUE))
+      h5("📊 Holidays that fall on days with data (value > 0)"),
+      if (nrow(holidays) == 0) {
+        helpText("The working holiday list is empty: build it on step 1 first.")
+      } else if (nrow(nonzero_tbl) == 0) {
+        helpText(sprintf("None of the holidays fall on a day with data > 0. Your data runs %s to %s; check the year range on step 1.",
+                         format(as.Date(min(data$ds))), format(as.Date(max(data$ds)))))
+      } else {
+        DT::datatable(nonzero_tbl, colnames = c("Date", "Holiday", "Value"),
+                      options = list(pageLength = 5, scrollX = TRUE))
+      }
     )
     
     # 🟠 Dates always zero or missing
@@ -202,8 +257,12 @@ holidays_server <- function(input, output, session, dataset) {
       select(ds, flag)
     
     zero_ui <- tagList(
-      h5("🧭 Dates Always Zero or Missing"),
-      DT::datatable(zero_dates, options = list(pageLength = 5, scrollX = TRUE))
+      h5("🧭 Calendar dates that are zero or missing every year"),
+      if (nrow(zero_dates) == 0) {
+        helpText("No calendar date is zero or missing in every year of your data.")
+      } else {
+        DT::datatable(zero_dates, colnames = c("Date", "Pattern"), options = list(pageLength = 5, scrollX = TRUE))
+      }
     )
     
     tagList(nonzero_ui, hr(), zero_ui)
@@ -233,21 +292,25 @@ holidays_server <- function(input, output, session, dataset) {
     movable <- manual_movable() %||% tibble(ds = as.Date(character()), holiday = character())
     datatable(
       bind_rows(
-        mutate(fixed, type = "fixed"),
-        mutate(movable, type = "movable")
+        mutate(fixed, type = "every year"),
+        mutate(movable, type = "once")
       ),
       selection = "multiple",
+      colnames = c("Date", "Holiday", "Repeats"),
       options = list(scrollX = TRUE, pageLength = 5)
     )
   })
   
   output$window_table <- renderDT({
-    datatable(holiday_windows() %||% tibble(), options = list(pageLength = 5))
+    windows <- holiday_windows() %||% empty_windows()
+    datatable(windows, colnames = c("Holiday", "Days before", "Days after"),
+              options = list(pageLength = 5, dom = "tp"))
   })
   
   output$final_holiday_table <- renderDT({
-    datatable(compiled_holidays() %||% tibble(),
+    datatable(compiled_holidays() %||% empty_holidays(),
               selection = "single",
+              colnames = c("Date", "Holiday"),
               options = list(
                 scrollX = TRUE,
                 pageLength = 10,
@@ -256,8 +319,17 @@ holidays_server <- function(input, output, session, dataset) {
     )
   })
   
-  output$holiday_summary <- renderPrint({
-    paste("Total holidays:", nrow(compiled_holidays()))
+  output$holiday_summary <- renderText({
+    paste("Holiday dates in the working list:", nrow(compiled_holidays() %||% empty_holidays()))
+  })
+
+  output$final_holiday_status <- renderText({
+    if (is.null(final_holidays())) {
+      "No holiday list in use: forecasts run without holiday effects."
+    } else {
+      sprintf("In use for forecasting: %d holiday dates (%d distinct holidays).",
+              nrow(final_holidays()), dplyr::n_distinct(final_holidays()$holiday))
+    }
   })
   
   return(final_holidays)

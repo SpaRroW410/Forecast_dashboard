@@ -1,9 +1,39 @@
-library(pacman)
-p_load(
-  shiny, tibble, shinyjs, shinyBS, DT, bslib, datamods, dplyr,
-  lubridate, ggplot2, prophet, plotly, shinycssloaders, tidyr,
-  colourpicker, zoo, forecast, stringr, readxl
-)
+# The UI files under ui/, module/ and server/ contain UTF-8 emoji and are
+# read with source(), which decodes them using the session's locale. In a
+# non-UTF-8 locale (e.g. a hosting container started with LANG unset, i.e.
+# "C"/"POSIX") every emoji renders as raw bytes such as "<f0><9f><93><98>".
+# Switch the character-type locale to UTF-8 when it isn't already, before
+# anything is source()d. (source(encoding = "UTF-8") is NOT a substitute:
+# under a POSIX locale it fails to parse these files at all.)
+if (!isTRUE(l10n_info()[["UTF-8"]])) {
+  for (utf8_locale in c("C.UTF-8", "C.utf8", "en_US.UTF-8", "en_US.utf8")) {
+    if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", utf8_locale)))) break
+  }
+  rm(utf8_locale)
+}
+
+# Plain library() calls, not pacman::p_load(): p_load() silently tries to
+# INSTALL any missing package at app start-up, which on a hosted runtime
+# turns a missing dependency into a slow network install inside the start-up
+# timeout instead of a clear "there is no package called ..." error.
+library(shiny)
+library(tibble)
+library(shinyjs)
+library(DT)
+library(bslib)
+library(datamods)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(prophet)
+library(plotly)
+library(shinycssloaders)
+library(tidyr)
+library(colourpicker)
+library(zoo)
+library(forecast)
+library(stringr)
+library(readxl)
 
 # Shiny's 5MB upload default is too small for a real-world dataset export;
 # raise it and let datamods' own upload-failure notification surface the
@@ -26,7 +56,7 @@ sepia_theme <- bs_theme(
 footer_ui <- tags$div(
   style = "text-align: center; margin-top: 30px; padding: 10px;",
   tags$p(style = "font-size:13px; color:#555;",
-         HTML("📦 <strong>Forecast Dashboard v0.7</strong> &nbsp; | &nbsp; by Dr. Mukul Maheshwari")),
+         HTML("📦 <strong>Forecast Dashboard v0.7.0</strong> &nbsp; | &nbsp; by Dr. Mukul Maheshwari")),
   tags$p(style = "font-size:12px; color:#aaa; margin-top: -8px;",
          HTML("🔍 Powered in part by Microsoft Copilot for design guidance & diagnostics"))
 )
@@ -38,6 +68,9 @@ source("helpers/plot_utils.R", local = TRUE)
 source("helpers/metric_utils.R", local = TRUE)
 source("helpers/holidays_helpers.R", local = TRUE)
 source("helpers/recommend_utils.R", local = TRUE)
+source("helpers/app_feedback.R", local = TRUE)
+
+log_startup_environment()
 
 # 📦 Load modules
 source("module/import_panel_module.R", local = TRUE)
@@ -55,19 +88,11 @@ tab6 <- source("ui/ui_tab_app_guide.R", local = TRUE)$value
 ui <- fluidPage(
   useShinyjs(),
   tags$head(
-    tags$link(rel = "stylesheet", href = "styles.css"),
-    tags$style(HTML("
-      /* Smooth fade transition between tabs */
-      .tab-content > .tab-pane {
-        transition: opacity 0.5s ease-in-out;
-      }
-      .tab-content > .tab-pane:not(.active) {
-        opacity: 0;
-        display: block !important;
-        height: 0;
-        overflow: hidden;
-      }
-    "))
+    # (A custom tab-fade rule used to live here. It forced inactive tab panes
+    # to `display: block`, so Shiny treated every hidden tab as visible and
+    # rendered all of them eagerly, defeating the memory-saving opt-in
+    # design. Bootstrap 5 already fades tabs.)
+    tags$link(rel = "stylesheet", href = "styles.css")
   ),
   
   theme = sepia_theme,
@@ -88,14 +113,14 @@ ui <- fluidPage(
     ",
     withSpinner(
       tagList(
-        h3("Loading Prophet Forecast Dashboard...", style = "color: #5c4033; margin-bottom: 20px;")
+        h3("Loading Forecast Dashboard...", style = "color: #5c4033; margin-bottom: 20px;")
       ),
       type = 4,
       color = "#8B4513"
     )
   ),
   
-  titlePanel("📈 Prophet Forecast Dashboard"),
+  titlePanel("📈 Forecast Dashboard", windowTitle = "Forecast Dashboard"),
   
   tabsetPanel(
     id = "main_tabs",
@@ -119,6 +144,9 @@ source("server/server_sarima.R", local = TRUE)
 source("server/model_guide_server.R", local = TRUE)
 
 server <- function(input, output, session) {
+  app_log("session started", session = session)
+  session$onSessionEnded(function() app_log("session ended", session = session))
+
   # 🔄 Run data import module
   data_import <- data_import_server(input, output, session)
   
