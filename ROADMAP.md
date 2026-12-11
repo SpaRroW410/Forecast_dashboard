@@ -9,6 +9,8 @@ The evidence for the v0.7 items is in
 [`docs/audit/2026-11-03-deployment-ui-audit.md`](docs/audit/2026-11-03-deployment-ui-audit.md).
 The finding IDs (H1, F2, …) refer to that report.
 
+*Last updated: 2026-12-05, after v0.8.0 was merged to `main` (PR #4).*
+
 Guiding rules:
 
 - Package code is stable and protected. `forecastsuite` is released on CRAN; a package change needs a
@@ -44,24 +46,50 @@ Guiding rules:
       models, CSV download, About-tab install link). 22 expectations, all passing locally.
 - [x] **Hosted-app CI kept** (`.github/workflows/hosted-app.yaml`), with its triggers trimmed to the files
       that still exist; it reads the package list from `app.R`.
-- [x] `manifest.json` trimmed to the new app's dependency closure (52 packages, same R 4.5.3 / P3M
-      2026-11-03 pins as the CI-generated manifest) and its 3 bundle files. CI regenerates it properly on
-      the next push to `main` (see Immediate).
-- [x] README rewritten for the new app (requirements, tests, deploy and logging notes).
+- [x] `manifest.json` cut to the new app's dependency closure: **53 packages** (no Prophet, rstan or
+      StanHeaders), pinned to R 4.5.3 and P3M snapshot 2026-11-03. Verified by CI on `main` (see below).
+      Bundle: `app.R` and the example CSV; `README.md` was excluded via `.rscignore` on 2026-12-05 so
+      that docs edits never make the manifest's checksums stale.
+- [x] README rewritten for the new app (requirements, tests, deploy and logging notes), then updated
+      with a release checklist, a roadmap/history section and an accurate note that no `renv.lock` is
+      committed.
+- [x] **Merged to `main`** (PR #4, 2026-12-03). *Hosted app CI* on the merge commit `d879d1a`: tests
+      **22 passed, 0 skipped** (including the headless browser smoke test), and the manifest job
+      regenerated and verified `manifest.json` and found it **unchanged**, so the committed manifest is
+      exactly what CI produces.
+- [x] All three `claude/*` work branches confirmed fully merged into `main` (no commits outside it).
 
 ---
 
 ## Immediate (High Priority)
 
 ### Launch v0.8.0 on Posit Connect Cloud
-- [ ] After merging to `main`, **confirm the *Hosted app CI* run is green** and that it committed a
-      regenerated `manifest.json` (or reported it unchanged). Deploy from that commit, not before.
+- [x] ~~After merging to `main`, confirm the *Hosted app CI* run is green and that it committed a
+      regenerated `manifest.json` (or reported it unchanged).~~ Done: green, manifest unchanged (see above).
+      Deploy from `d879d1a` or later.
 - [ ] Deploy, then check the Connect Cloud log for the `[forecast-dashboard ... start-up:` line (R 4.5.x,
       UTF-8=TRUE) and one successful `fit done` line.
 - [ ] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
       phone-width layout.
-- [ ] Update any links that pointed at the old app's tabs (e.g. the forecastsuite README/vignette, if
-      they mention the hosted app's Prophet/Holidays tabs).
+- [ ] **Package docs still describe the old hosted app** (checked 2026-12-05):
+      `forecastsuite/README.md` line 4 says the hosted app "sticks to Prophet + ARIMA to fit a ~1GB-RAM
+      free hosting tier", and its "Relationship to the hosted app" section says package functions were
+      "adapted from the parent repo's `helpers/` files", which no longer exist. `forecastsuite/ROADMAP.md`
+      also refers to the hosted app's old features. These files ship with the CRAN package, so under the
+      "package is protected" rule they should change only in the **next forecastsuite release**, not in a
+      hosted-app change. Owner decision.
+
+### Repository housekeeping (found after the v0.8.0 merge)
+- [ ] **Delete the merged branches** `claude/nifty-pascal-1u9nya`, `claude/deploy-ui-audit-roadmap` and
+      `claude/dataset-display-loading-k58pvg` (all verified fully merged; deleting them loses nothing). The
+      Claude session's GitHub access was refused permission to delete branches, so this needs the owner
+      (GitHub → Branches).
+- [ ] Turn on **Settings → General → Pull Requests → "Automatically delete head branches"** so merged
+      branches are removed automatically.
+- [ ] **Stop tracking RStudio state again:** `.Rhistory` and `.Rproj.user/` (30 files) are back in git
+      after the PR #4 merge, although `.gitignore` excludes them. Fix with
+      `git rm -r --cached .Rhistory .Rproj.user` (files stay on disk). They are already kept out of the
+      deploy bundle by rsconnect's built-in ignore list.
 
 ### Deployment stability (carried over)
 - [ ] *(Needs Connect Cloud access.)* **Deploy from a `deploy` branch or tag**, promoted only after CI is
@@ -100,8 +128,10 @@ Guiding rules:
       report drift before it reaches a deploy.
 
 ### Documentation
-- [ ] A deploy runbook in README: how the manifest is produced, how to promote and roll back, how to
-      read the Connect Cloud logs, the known failure signatures and their fixes.
+- [x] ~~A deploy runbook in README~~: how the manifest is produced, promotion and rollback, reading the
+      Connect Cloud log and a release checklist are now in the README's deploy section.
+- [ ] Add the known deploy failure signatures and their fixes to that README section (start-up timeout
+      from source compiles, font download at start-up, raw-byte emoji from a non-UTF-8 locale).
 - [ ] Merge `UPDATE_LOG_v0.6.md` and `ROADMAP_v0.7.md` into one `NEWS.md` and this file; record v0.8.0
       there.
 - [ ] `CONTRIBUTING.md`: the "package is protected" and "app stays bare basics" rules, how to run the
