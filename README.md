@@ -1,12 +1,19 @@
 # 📈 Forecast Dashboard
 
-**Current Version:** `v0.8.0`
+**Current Version:** `v0.8.1`
 
 A bare-basics Shiny app hosted on Posit Connect: load a time series (the bundled
 Daily Female Births example, or your own CSV), fit an automatic **ARIMA** or **ETS**
 model with the [`forecast`](https://cran.r-project.org/package=forecast) package, and
 view/download the forecast with 80%/95% intervals. It depends only on `shiny`, `bslib`
 and `forecast`, so it starts quickly on a small hosting tier.
+
+When the data has a date column, the plot uses real dates, the seasonal period is suggested
+from the date step (7 for daily data, 52 weekly, 12 monthly, 4 quarterly), and forecast dates
+follow the calendar (monthly data stays on the same day of the month, month-end data on
+month-ends). An optional **hold-out check** refits the model without the last *n* points
+and shows how well it forecasts them, next to the training accuracy. The About tab shows the
+app version, so a live deploy can be matched to a release.
 
 The app's **About** tab links to the full toolkit, the
 [`forecastsuite`](https://cran.r-project.org/package=forecastsuite) package on CRAN
@@ -66,7 +73,8 @@ cd tests && NOT_CRAN=true Rscript testthat.R
 `tests/testthat/` holds the hosted app's own tests (the `forecastsuite` package's
 tests live separately in `forecastsuite/tests/`): `test-server.R` checks the server
 logic with `shiny::testServer()` (ARIMA/ETS fits, forecast dates, uploads, error
-messages), and `test-app-smoke.R` is a headless-browser smoke test (`shinytest2`, needs
+messages, date parsing and calendar steps, the date axis, the hold-out check), and
+`test-app-smoke.R` is a headless-browser smoke test (`shinytest2`, needs
 Chrome) that fits both models, downloads the CSV and checks the About tab's
 forecastsuite install link.
 
@@ -140,7 +148,8 @@ never reach the live app; rolling back is a one-commit revert.
 2. Deploy from that commit (or fast-forward the `deploy` branch to it).
 3. In the Connect Cloud log, check for the `[forecast-dashboard ... start-up:` line
    (R 4.5.x, `UTF-8=TRUE`) and, after one fit on the live app, a `fit done` line.
-4. On the live URL: fit the example with both models, upload a CSV, download the
+4. On the live URL: check the About tab shows the version you meant to deploy, fit the
+   example with both models (and once with the hold-out check), upload a CSV, download the
    forecast CSV, open the About tab's CRAN and GitHub links, and check a phone-width layout.
 
 **Why this matters (history).** Earlier deploys failed with *"Unable to connect to worker
@@ -171,4 +180,4 @@ only), which removes the Stan toolchain from the deploy entirely.
 - The `forecast` package by Rob Hyndman et al.
 - Daily Female Births dataset by Jason Brownlee
 
-![Version](https://img.shields.io/badge/version-v0.8.0-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-v0.8.1-blue?style=flat-square)
