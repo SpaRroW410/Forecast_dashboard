@@ -118,3 +118,82 @@ test_that("the hold-out check refits without the last points and scores them", {
     expect_error(fit(), "fewer than 10 points")
   })
 })
+
+# ---- Robustness: awkward but realistic uploads -----------------------------
+
+write_tmp <- function(lines) {
+  f <- tempfile(fileext = ".csv")
+  writeLines(lines, f)
+  f
+}
+daily <- format(seq(as.Date("2024-01-01"), by = "day", length.out = 60))
+vals  <- round(100 + cumsum(stats::rnorm(60, sd = 1) + 0.2), 1)
+
+fit_upload <- function(path, ...) {
+  res <- NULL
+  shiny::testServer(shiny::shinyAppDir(app_dir), {
+    session$setInputs(source = "upload", file = list(datapath = path, name = "x.csv"))
+    inputs <- utils::modifyList(list(date_col = names(raw_data())[1], value_col = names(raw_data())[2],
+                                     freq = 1, model = "arima", h = 5, holdout = FALSE), list(...))
+    do.call(session$setInputs, inputs)
+    session$setInputs(fit = 1)
+    res <<- list(fit = fit(), summary = paste(output$summary, collapse = "\n"))
+  })
+  res
+}
+
+test_that("a file sorted newest-first is fitted in date order", {
+  sorted   <- fit_upload(write_tmp(c("date,y", paste(daily, vals, sep = ","))))
+  reversed <- fit_upload(write_tmp(c("date,y", rev(paste(daily, vals, sep = ",")))))
+  # Same data, so the same forecast: it used to continue from the oldest value.
+  expect_equal(as.numeric(reversed$fit$fc$mean), as.numeric(sorted$fit$fc$mean))
+  expect_equal(reversed$fit$table$period[1], "2024-03-01")
+  expect_match(reversed$summary, "sorted by date", fixed = TRUE)
+})
+
+test_that("repeated dates (e.g. hourly timestamps) number the steps instead of dating them", {
+  hourly <- format(seq(as.POSIXct("2024-01-01 00:00", tz = "UTC"), by = "hour", length.out = 60), "%Y-%m-%d %H:%M")
+  res <- fit_upload(write_tmp(c("time,y", paste(hourly, vals, sep = ","))))
+  expect_equal(res$fit$table$period, 1:5)
+  expect_null(res$fit$hist_dates)
+  expect_match(res$summary, "repeats dates", fixed = TRUE)
+})
+
+test_that("semicolon (with decimal commas) and tab-separated files are read", {
+  semi <- write_tmp(c("date;y", paste(daily, sub(".", ",", format(vals, nsmall = 1), fixed = TRUE), sep = ";")))
+  tabs <- write_tmp(c("date\ty", paste(daily, vals, sep = "\t")))
+  for (path in c(semi, tabs)) {
+    res <- fit_upload(path)
+    expect_equal(length(res$fit$fc$x), 60)
+    expect_equal(as.numeric(res$fit$fc$x), vals, tolerance = 1e-9)
+  }
+})
+
+test_that("blank sidebar numbers and header-only files give clear messages", {
+  ok_file <- write_tmp(c("date,y", paste(daily, vals, sep = ",")))
+  shiny::testServer(shiny::shinyAppDir(app_dir), {
+    session$setInputs(source = "upload", file = list(datapath = ok_file, name = "x.csv"),
+                      date_col = "date", value_col = "y", freq = 1, model = "arima", h = NA, fit = 1)
+    expect_error(fit(), "forecast horizon of at least 1")
+    session$setInputs(h = 5, holdout = TRUE, holdout_n = NA, fit = 2)
+    expect_error(fit(), "how many points to hold out")
+    session$setInputs(holdout = FALSE, freq = NA, fit = 3)
+    expect_error(fit(), "seasonal period of 1 or more")
+  })
+  header_only <- write_tmp("date,y")
+  shiny::testServer(shiny::shinyAppDir(app_dir), {
+    session$setInputs(source = "upload", file = list(datapath = header_only, name = "x.csv"))
+    expect_error(output$col_pickers, "no data rows")
+  })
+})
+
+test_that("ETS with a seasonal period above 24 says the period was ignored", {
+  weeks <- format(seq(as.Date("2020-01-05"), by = "week", length.out = 160))
+  y <- round(100 + 10 * sin(seq_len(160) / 8.3) + stats::rnorm(160), 1)
+  # forecast::ets() itself warns and drops the seasonality; the app now says so.
+  expect_warning(
+    res <- fit_upload(write_tmp(c("week,y", paste(weeks, y, sep = ","))), freq = 52, model = "ets"),
+    "frequency greater than 24"
+  )
+  expect_match(res$summary, "above 24", fixed = TRUE)
+})

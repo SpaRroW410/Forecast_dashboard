@@ -1,6 +1,6 @@
 # 📈 Forecast Dashboard
 
-**Current Version:** `v0.8.1`
+**Current Version:** `v0.8.2`
 
 A bare-basics Shiny app hosted on Posit Connect: load a time series (the bundled
 Daily Female Births example, or your own CSV), fit an automatic **ARIMA** or **ETS**
@@ -45,7 +45,9 @@ Forecast_dashboard/
 ├── .github/workflows/      # hosted-app CI (tests + manifest) and forecastsuite R CMD check
 ├── ROADMAP.md              # repository roadmap (current priorities)
 ├── docs/audit/             # Nov 2026 deployment/UI audit (historical: covers the pre-v0.8.0 app)
-├── ROADMAP_v0.7.md, UPDATE_LOG_v0.6.md   # history of the old multi-tab app
+├── NEWS.md                 # changelog of the hosted app
+├── CONTRIBUTING.md         # rules, local setup, tests, release steps
+├── docs/history/           # v0.6 update log and v0.7 roadmap (old multi-tab app)
 └── forecastsuite/          # CRAN package source -- see forecastsuite/README.md
 ```
 
@@ -152,6 +154,18 @@ never reach the live app; rolling back is a one-commit revert.
    example with both models (and once with the hold-out check), upload a CSV, download the
    forecast CSV, open the About tab's CRAN and GitHub links, and check a phone-width layout.
 
+**Known failure signatures.** What each error means and what fixes it:
+
+| You see | Cause | Fix |
+|---|---|---|
+| *"Unable to connect to worker after 60.00 seconds; startup took too long"* | Packages compiling from source during the deploy: `manifest.json` pins versions that aren't pre-built for the host (hand-edited, or generated on Windows/macOS). | Let CI regenerate `manifest.json` (push to `main`, wait for the manifest job), then deploy from that commit. |
+| *"Unsupported R version …"* | The manifest's R version is outside Connect Cloud's range (4.0.0–4.6.0). | Same: CI generates it with R 4.5. |
+| *"there is no package called …"* at start-up | A `library()` line was added to `app.R` but the deployed manifest predates it. | Deploy only after the manifest job on `main` has run for that change. |
+| A `curl` timeout to `fonts.googleapis.com` at start-up | A font set to download on the server (`font_google(local = TRUE)`). | Keep `font_google(..., local = FALSE)`: the browser fetches the font. |
+| Labels such as `<f0><9f><93><88>` instead of emoji | R started in a non-UTF-8 locale. | The locale guard at the top of `app.R` handles it. Keep it first. |
+| A huge bundle, or `forecastsuite` being installed | `.rscignore` uses gitignore syntax, which rsconnect ignores. | Exact names only, one per line (see above). |
+| The page greys out with "Disconnected from the server" | An uncaught error in the server code. | Search the log for `[forecast-dashboard` and `ERROR` lines, then fix and add a test. |
+
 **Why this matters (history).** Earlier deploys failed with *"Unable to connect to worker
 after 60.00 seconds; startup took too long"*. The app itself starts in ~3 s; the time went
 on package installation. The previous manifest was written on Windows (R 4.6.1, above the
@@ -170,7 +184,9 @@ only), which removes the Stan toolchain from the deploy entirely.
   the November 2026 deployment and UI audit. Historical: most of its UI findings concern
   the multi-tab app that v0.8.0 replaced, but its deployment findings explain the current
   CI/manifest setup.
-- [`ROADMAP_v0.7.md`](ROADMAP_v0.7.md), [`UPDATE_LOG_v0.6.md`](UPDATE_LOG_v0.6.md): history
+- [`NEWS.md`](NEWS.md): changelog of the hosted app, newest first.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): project rules, local setup, tests and release steps.
+- [`docs/history/ROADMAP_v0.7.md`](docs/history/ROADMAP_v0.7.md), [`docs/history/UPDATE_LOG_v0.6.md`](docs/history/UPDATE_LOG_v0.6.md): history
   of the old multi-tab app.
 - The `forecastsuite` package has its own `forecastsuite/NEWS.md` and `forecastsuite/ROADMAP.md`.
 
@@ -180,4 +196,4 @@ only), which removes the Stan toolchain from the deploy entirely.
 - The `forecast` package by Rob Hyndman et al.
 - Daily Female Births dataset by Jason Brownlee
 
-![Version](https://img.shields.io/badge/version-v0.8.1-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-v0.8.2-blue?style=flat-square)

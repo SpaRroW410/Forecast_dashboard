@@ -1,0 +1,100 @@
+# Monthly early warning for package drift. The hosted app's manifest.json pins
+# every package to one dated Posit Package Manager snapshot (P3M_SNAPSHOT in
+# hosted-app.yaml). This workflow installs everything from a FRESH snapshot,
+# runs the app's full test suite (headless browser included), generates a
+# trial manifest, and writes a version-by-version comparison to the run
+# summary.
+#
+# It NEVER commits or deploys anything. If the run is green and you want the
+# newer packages, move the pin deliberately: set P3M_SNAPSHOT (in
+# hosted-app.yaml and the default in generate_manifest.R) to the date shown
+# in the summary and push; Hosted app CI then tests and regenerates the
+# manifest as usual. If the run is red, the failing test shows what a snapshot
+# bump would break, before it reaches a deploy.
+name: Package snapshot drift
+
+on:
+  schedule:
+    # 04:17 UTC on the 3rd of each month (an off-peak minute).
+    - cron: "17 4 3 * *"
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "P3M snapshot date to test (YYYY-MM-DD). Blank = yesterday (UTC)."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-drift
+  cancel-in-progress: true
+
+env:
+  P3M_DISTRO: "noble"
+  R_VERSION: "4.5"
+  NOT_CRAN: "true"
+  REQUIRE_SMOKE_TEST: "true"
+
+jobs:
+  drift:
+    name: Test against a fresh package snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the snapshot date
+        env:
+          REQUESTED: ${{ github.event.inputs.snapshot }}
+        run: |
+          # Yesterday: today's snapshot may not be published yet.
+          SNAP="${REQUESTED:-$(date -u -d yesterday +%F)}"
+          if ! [[ "$SNAP" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "Snapshot must be a date like 2027-01-31, got: $SNAP" >&2
+            exit 1
+          fi
+          echo "P3M_SNAPSHOT=$SNAP" >> "$GITHUB_ENV"
+          echo "Testing against P3M snapshot $SNAP"
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ env.R_VERSION }}
+          use-public-rspm: true
+
+      - name: Install app and test packages from the fresh snapshot
+        shell: Rscript {0}
+        run: |
+          repo <- sprintf("https://packagemanager.posit.co/cran/__linux__/%s/%s",
+                          Sys.getenv("P3M_DISTRO"), Sys.getenv("P3M_SNAPSHOT"))
+          options(repos = c(CRAN = repo), Ncpus = 4L,
+                  HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(),
+                    paste(getRversion(), R.version$platform, R.version$arch, R.version$os)))
+          app <- readLines("app.R")
+          pkgs <- unique(sub(".*library\\(([A-Za-z0-9.]+)\\).*", "\\1",
+                             grep("^\\s*library\\([A-Za-z0-9.]+\\)", app, value = TRUE)))
+          install.packages(unique(c(pkgs, "testthat", "shinytest2", "withr", "rsconnect", "jsonlite")))
+          old <- old.packages()
+          if (!is.null(old)) install.packages(rownames(old))
+          sessionInfo()
+
+      - name: Run the app's tests on the fresh packages
+        working-directory: tests
+        run: Rscript testthat.R
+
+      - name: Generate a trial manifest and compare it with the pinned one
+        if: always()
+        run: |
+          cp manifest.json "$RUNNER_TEMP/pinned-manifest.json"
+          {
+            echo "Snapshot tested: **$P3M_SNAPSHOT** (pinned: $(grep -o 'cran/[0-9-]*' manifest.json | head -1))"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if Rscript generate_manifest.R --install; then
+            Rscript .github/scripts/manifest_drift.R "$RUNNER_TEMP/pinned-manifest.json" manifest.json "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**generate_manifest.R refused to write a manifest for this snapshot** (see the step log)." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          # Nothing is committed: the trial manifest is discarded with the runner.
