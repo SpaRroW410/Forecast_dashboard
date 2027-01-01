@@ -111,6 +111,22 @@ suggested_period <- function(step) {
          NULL)
 }
 
+# ---- Uploads -------------------------------------------------------------------
+# Read a delimited text file whatever its separator: comma, semicolon (as
+# exported by Excel in many European locales, where the decimal mark is often
+# a comma too) or tab. read.csv() alone read semicolon/tab files as a single
+# text column, which then failed with "no numeric column".
+read_upload <- function(path) {
+  first <- readLines(path, n = 1, warn = FALSE)
+  if (!length(first)) stop("the file is empty")
+  counts <- vapply(c(",", ";", "\t"), function(s) lengths(regmatches(first, gregexpr(s, first, fixed = TRUE))), 0L)
+  sep <- if (max(counts) == 0) "," else names(counts)[which.max(counts)]
+  read <- function(dec) utils::read.csv(path, sep = sep, dec = dec, stringsAsFactors = FALSE, check.names = FALSE)
+  df <- read(".")
+  if (sep == ";" && nrow(df) > 0 && !any(vapply(df, is.numeric, logical(1)))) df <- read(",")
+  df
+}
+
 # Forecast plot on a real date axis (base graphics, same colours as
 # forecast's own plot): history, 95% and 80% bands, forecast line.
 plot_dated_forecast <- function(fc, hist_dates, future, ylab) {
@@ -159,10 +175,11 @@ ui <- page_navbar(
     layout_sidebar(
       sidebar = sidebar(
         width = 300,
-        radioButtons("source", "Data", c("Example: daily female births" = "example", "Upload CSV" = "upload")),
+        radioButtons("source", "Data", c("Example: daily female births" = "example", "Upload a CSV or TSV file" = "upload")),
         conditionalPanel(
           "input.source == 'upload'",
-          fileInput("file", NULL, accept = c(".csv", "text/csv"))
+          fileInput("file", NULL, accept = c(".csv", ".tsv", ".txt", "text/csv", "text/tab-separated-values", "text/plain")),
+          div(class = "form-text mb-2", "Comma, semicolon or tab separated, with a header row.")
         ),
         uiOutput("col_pickers"),
         numericInput("freq", "Seasonal period (1 = none, 7 = weekly on daily data, 12 = monthly)", 1, min = 1, step = 1),
@@ -230,14 +247,15 @@ server <- function(input, output, session) {
     } else {
       req(input$file)
       tryCatch(
-        read.csv(input$file$datapath, stringsAsFactors = FALSE, check.names = FALSE),
-        error = function(e) validate(need(FALSE, paste("Could not read CSV:", conditionMessage(e))))
+        read_upload(input$file$datapath),
+        error = function(e) validate(need(FALSE, paste("Could not read the file:", conditionMessage(e))))
       )
     }
   })
 
   output$col_pickers <- renderUI({
     df <- raw_data()
+    validate(need(nrow(df) > 0, "The file has a header row but no data rows."))
     num_cols <- names(df)[vapply(df, is.numeric, logical(1))]
     validate(need(length(num_cols) > 0, "The file has no numeric column to forecast."))
     tagList(
@@ -273,17 +291,53 @@ server <- function(input, output, session) {
   fit <- eventReactive(input$fit, {
     df <- raw_data()
     req(input$value_col %in% names(df))
+
+    # Sidebar numbers can be left blank (NA) or typed as fractions. A blank
+    # horizon used to fail with "negative length vectors are not allowed".
+    num_in <- function(x) if (length(x) != 1 || !is.finite(x)) NA_real_ else round(x)
+    freq <- num_in(input$freq)
+    h    <- num_in(input$h)
+    validate(
+      need(!is.na(freq) && freq >= 1, "Enter a seasonal period of 1 or more (1 = no seasonality)."),
+      need(!is.na(h) && h >= 1, "Enter a forecast horizon of at least 1 period.")
+    )
+
     y <- df[[input$value_col]]
+    notes <- character()  # shown at the top of the model summary
+
+    # Dates are used only when the chosen column's dates are distinct.
+    # Repeated dates (e.g. hourly timestamps, which parse to their day) used to
+    # label every forecast step as a whole day.
+    d <- row_dates()
+    if (!is.null(d)) {
+      known <- d[!is.na(d)]
+      if (!length(known)) {
+        d <- NULL
+      } else if (anyDuplicated(known)) {
+        notes <- c(notes, "The date column repeats dates (e.g. several rows per day), so forecast steps are numbered, not dated.")
+        d <- NULL
+      } else if (!anyNA(d) && is.unsorted(d)) {
+        # Fit in date order. Rows used to be fitted in file order, so a file
+        # sorted newest-first was forecast onwards from its OLDEST value.
+        ord <- order(d)
+        y <- y[ord]
+        d <- d[ord]
+        notes <- c(notes, "The rows weren't in date order, so they were sorted by date before fitting.")
+      }
+    }
+
     validate(need(sum(!is.na(y)) >= 10, "Need at least 10 non-missing values to fit a model."))
-    freq <- max(1, round(input$freq %||% 1))
     validate(need(freq == 1 || length(y) >= 2 * freq, "Need at least two full seasonal periods for that seasonal period."))
+    if (input$model == "ets" && freq > 24) {
+      notes <- c(notes, sprintf("ETS can't model a seasonal period above 24, so the period of %d was ignored. Auto ARIMA can use it.", freq))
+    }
     y_ts <- ts(y, frequency = freq)
-    h <- max(1, round(input$h %||% 30))
 
     # Optional hold-out check: validated before any fitting.
     use_holdout <- isTRUE(input$holdout)
     if (use_holdout) {
-      n_test  <- max(1, round(input$holdout_n %||% 30))
+      n_test  <- num_in(input$holdout_n)
+      validate(need(!is.na(n_test) && n_test >= 1, "Enter how many points to hold out (at least 1)."))
       n_train <- length(y) - n_test
       validate(
         need(n_train > 0 && sum(!is.na(y[seq_len(n_train)])) >= 10,
@@ -319,13 +373,13 @@ server <- function(input, output, session) {
       }
       fit_model(y_ts)
     })
-    app_log("fit done in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1), "s", session = session)
+    app_log("fit done in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1), "s",
+            if (length(notes)) paste0("; notes: ", paste(notes, collapse = " | ")) else "", session = session)
     fc <- forecast(model, h = h)
 
-    # Dates, if a date column was chosen: calendar-stepped future dates for the
+    # Dates, if usable (see above): calendar-stepped future dates for the
     # table, and -- when every row has a date, in increasing order -- the
     # observed dates for a date x-axis on the plot.
-    d <- row_dates()
     dates <- if (is.null(d)) NULL else future_dates(d, h)
     hist_dates <- if (!is.null(d) && !is.null(dates) && length(d) == length(y) &&
                       !anyNA(d) && all(diff(d) > 0)) d else NULL
@@ -337,7 +391,8 @@ server <- function(input, output, session) {
       lo95 = round(as.numeric(fc$lower[, 2]), 3), hi95 = round(as.numeric(fc$upper[, 2]), 3),
       check.names = FALSE
     )
-    list(model = model, fc = fc, table = out, future = dates, hist_dates = hist_dates, holdout = holdout)
+    list(model = model, fc = fc, table = out, future = dates, hist_dates = hist_dates, holdout = holdout,
+         notes = notes)
   })
 
   output$plot <- renderPlot({
@@ -354,6 +409,7 @@ server <- function(input, output, session) {
   output$summary <- renderPrint({
     req(fit())
     m <- fit()$model
+    for (note in fit()$notes) cat("Note:", note, "\n\n")
     print(m)
     cat("\nTraining-set accuracy:\n")
     print(t(round(accuracy(m), 3)))
