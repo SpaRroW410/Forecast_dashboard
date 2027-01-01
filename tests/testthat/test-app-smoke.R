@@ -62,10 +62,10 @@ test_that("demo data fits with ARIMA and ETS, downloads, and About links forecas
     "Array.from(document.querySelectorAll('a')).some(a => a.href === 'https://cran.r-project.org/package=forecastsuite')"))
   expect_match(app$get_text("pre"), 'install.packages("forecastsuite")', fixed = TRUE, all = FALSE)
 
-  expect_match(app$get_text("#app-version"), "Forecast Dashboard v0.8.1", fixed = TRUE)
+  expect_match(app$get_text("#app-version"), "Forecast Dashboard v0.8.2", fixed = TRUE)
 
   # Accessibility basics (full WCAG A/AA audit with axe-core: 0 violations
-  # at v0.8.2): page language set, no inaccessible sidebar resize handle.
+  # in v0.8.2): page language set, no inaccessible sidebar resize handle.
   expect_equal(app$get_js("document.documentElement.lang"), "en")
   expect_false(app$get_js("!!document.querySelector('.bslib-sidebar-resize-handle')"))
 

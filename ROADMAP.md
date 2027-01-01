@@ -3,13 +3,13 @@
 This roadmap covers the **repository and the hosted Shiny app**: deployment, reliability, UX, testing,
 CI and documentation. It deliberately leaves out new forecasting features and changes to the
 `forecastsuite` package's internals. Those belong in `forecastsuite/ROADMAP.md`. It supersedes
-[`ROADMAP_v0.7.md`](ROADMAP_v0.7.md) as the statement of this repository's priorities.
+[`docs/history/ROADMAP_v0.7.md`](docs/history/ROADMAP_v0.7.md) as the statement of this repository's priorities.
 
 The evidence for the v0.7 items is in
 [`docs/audit/2026-11-03-deployment-ui-audit.md`](docs/audit/2026-11-03-deployment-ui-audit.md).
 The finding IDs (H1, F2, …) refer to that report.
 
-*Last updated: 2026-12-31, for v0.8.1.*
+*Last updated: 2027-01-01, for v0.8.2 (in review).*
 
 Guiding rules:
 
@@ -61,6 +61,25 @@ Guiding rules:
 
 ---
 
+## ✅ v0.8.2 — robustness, accessibility, drift check (in review, not yet merged)
+
+- [x] **Three silently wrong results fixed**: newest-first files were fitted in file order; repeated
+      dates (e.g. hourly) got whole-day labels; ETS silently dropped seasonal periods above 24.
+- [x] **Uploads**: semicolon (with decimal commas) and tab-separated files are read; blank sidebar
+      numbers and header-only files give clear messages.
+- [x] **Accessibility**: WCAG 2 A/AA audit with axe-core went from 6 issue types to 0 (contrast,
+      page language, keyboard-reachable scroll areas, sidebar resize handle).
+- [x] **Package snapshot drift** workflow (monthly or on demand, never commits). A dry run against the
+      2026-12-30 snapshot found 11 changed packages, including shiny 1.14.0 → 1.16.1 and
+      forecast 9.0.2 → 9.1.0, and the app's full test suite (66 tests, headless browser included)
+      passed on them (locally, R 4.3). So moving `P3M_SNAPSHOT` forward looks safe; the monthly CI
+      run will confirm it on R 4.5. Owner decision.
+- [x] `NEWS.md`, `CONTRIBUTING.md`, known deploy failure signatures in the README; the v0.6/v0.7
+      history files moved to `docs/history/`.
+- [x] Tests: 66 passing (was 48).
+
+---
+
 ## ✅ Completed in v0.8.1 — small UX improvements and housekeeping
 
 - [x] **Real dates on the plot's x-axis** when a date column is chosen and every row has a date in
@@ -95,7 +114,7 @@ Guiding rules:
       UTF-8=TRUE) and one successful `fit done` line. *(Done by the owner, Dec 2026.)*
 - [x] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
       phone-width layout. *(Done by the owner, Dec 2026.)*
-- [ ] Deploy v0.8.1 the same way, and check the About tab shows v0.8.1.
+- [ ] Deploy v0.8.1 (or v0.8.2 once merged) the same way, and check the About tab shows that version.
 - [ ] **Package docs still describe the old hosted app** (checked 2026-12-05):
       `forecastsuite/README.md` line 4 says the hosted app "sticks to Prophet + ARIMA to fit a ~1GB-RAM
       free hosting tier", and its "Relationship to the hosted app" section says package functions were
@@ -141,7 +160,7 @@ Guiding rules:
       time (`.git` isn't deployed). Only worth it if version numbers prove too coarse.
 
 ### Accessibility
-- [ ] Contrast check of the sepia palette (white navbar text on tan `#a67c52`, muted footer text),
+- [x] *(v0.8.2: axe-core, 0 violations)* Contrast check of the sepia palette (white navbar text on tan `#a67c52`, muted footer text),
       labelled inputs, keyboard navigation of the sidebar.
 
 ---
@@ -152,17 +171,17 @@ Guiding rules:
 - [x] ~~Trim app dependencies to what the code uses; decide the plotly question~~ — done in v0.8.0
       (shiny, bslib, forecast only; plotly removed).
 - [ ] Use `renv` for local/CI parity only; keep `manifest.json` as Connect Cloud's single source of truth.
-- [ ] Scheduled monthly CI run: regenerate the manifest against a fresh snapshot, run the tests, and
+- [x] *(v0.8.2: `snapshot-drift.yaml`)* Scheduled monthly CI run: regenerate the manifest against a fresh snapshot, run the tests, and
       report drift before it reaches a deploy.
 
 ### Documentation
 - [x] ~~A deploy runbook in README~~: how the manifest is produced, promotion and rollback, reading the
       Connect Cloud log and a release checklist are now in the README's deploy section.
-- [ ] Add the known deploy failure signatures and their fixes to that README section (start-up timeout
+- [x] *(v0.8.2)* Add the known deploy failure signatures and their fixes to that README section (start-up timeout
       from source compiles, font download at start-up, raw-byte emoji from a non-UTF-8 locale).
-- [ ] Merge `UPDATE_LOG_v0.6.md` and `ROADMAP_v0.7.md` into one `NEWS.md` and this file; record v0.8.0
+- [x] *(v0.8.2)* Merge `UPDATE_LOG_v0.6.md` and `ROADMAP_v0.7.md` into one `NEWS.md` and this file; record v0.8.0
       there.
-- [ ] `CONTRIBUTING.md`: the "package is protected" and "app stays bare basics" rules, how to run the
+- [x] *(v0.8.2)* `CONTRIBUTING.md`: the "package is protected" and "app stays bare basics" rules, how to run the
       tests locally, line-ending policy (`.gitattributes` with `* text=auto`).
 - [ ] Move or archive `docs/audit/2026-11-03-deployment-ui-audit.md` as historical: most of its
       findings were about the removed tabs.
@@ -206,7 +225,7 @@ approach carried over.
 
 ## Deferred / out of scope for this repository roadmap
 
-Forecasting-engine features from `ROADMAP_v0.7.md` (manual/hybrid changepoints, auto-highlighting the
+Forecasting-engine features from `docs/history/ROADMAP_v0.7.md` (manual/hybrid changepoints, auto-highlighting the
 best prior, custom evaluation windows, `data.table`/`arrow` migration, time-zone adjustment for hourly
 data, smarter frequency detection, standalone binaries) belong in `forecastsuite/ROADMAP.md`, not in
 the bare-basics hosted app.

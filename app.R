@@ -35,7 +35,7 @@ app_log <- function(..., session = NULL) {
 }
 # Shown on the About tab and in this start-up log line, so a live deploy can
 # be matched to a release. Bump it with each release (and README's version).
-app_version <- "0.8.1"
+app_version <- "0.8.2"
 
 app_log("start-up: app ", app_version, "; ", R.version.string, "; UTF-8=", isTRUE(l10n_info()[["UTF-8"]]), "; ",
         paste(sprintf("%s %s", c("shiny", "bslib", "forecast"),
