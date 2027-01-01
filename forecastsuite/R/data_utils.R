@@ -134,6 +134,32 @@ process_uploaded_data <- function(data,
       join_by <- c("agg_key" = "date_key")
     }
 
+    # The key and multiplier depend only on the scalar settings date_agg and
+    # pop_freq, so they're chosen once here with plain if/switch. (They used
+    # to be dplyr::case_when() calls with scalar conditions and per-row
+    # results, a pattern deprecated in dplyr 1.2.0 that will become an error.
+    # Same branches, same order, same results.)
+    is_setting <- function(x, value) isTRUE(length(x) == 1 && x == value)
+    agg_key_for <- function(ds) {
+      if (is_setting(date_agg, "month")) format(ds, "%Y-%m")
+      else if (is_setting(date_agg, "hour")) format(ds, "%Y-%m-%d")
+      else as.character(lubridate::year(ds))  # day, week and anything else
+    }
+    time_multiplier_for <- function(days_in_month) {
+      hour <- is_setting(date_agg, "hour"); day <- is_setting(date_agg, "day")
+      week <- is_setting(date_agg, "week"); month <- is_setting(date_agg, "month")
+      yearly <- is_setting(pop_freq, "year"); monthly <- is_setting(pop_freq, "month")
+      n <- length(days_in_month)
+      if (hour && yearly)        rep(365.25 * 24, n)
+      else if (hour && monthly)  days_in_month * 24
+      else if (day && yearly)    rep(365.25, n)
+      else if (day && monthly)   as.numeric(days_in_month)
+      else if (week && yearly)   rep(365.25 / 7, n)
+      else if (week && monthly)  days_in_month / 7
+      else if (month)            rep(12, n)
+      else                       rep(1, n)
+    }
+
     df <- df |>
       dplyr::mutate(
         year = lubridate::year(ds),
@@ -141,26 +167,11 @@ process_uploaded_data <- function(data,
         day = lubridate::day(ds),
         hour = lubridate::hour(ds),
         days_in_month = lubridate::days_in_month(ds),
-        agg_key = dplyr::case_when(
-          date_agg == "month" ~ format(ds, "%Y-%m"),
-          date_agg == "week"  ~ as.character(lubridate::year(ds)),
-          date_agg == "day"   ~ as.character(lubridate::year(ds)),
-          date_agg == "hour"  ~ format(ds, "%Y-%m-%d"),
-          TRUE ~ as.character(lubridate::year(ds))
-        )
+        agg_key = agg_key_for(ds)
       ) |>
       dplyr::left_join(pop_clean, by = join_by) |>
       dplyr::mutate(
-        time_multiplier = dplyr::case_when(
-          date_agg == "hour" & pop_freq == "year"  ~ 365.25 * 24,
-          date_agg == "hour" & pop_freq == "month" ~ days_in_month * 24,
-          date_agg == "day"  & pop_freq == "year"  ~ 365.25,
-          date_agg == "day"  & pop_freq == "month" ~ days_in_month,
-          date_agg == "week" & pop_freq == "year"  ~ 365.25 / 7,
-          date_agg == "week" & pop_freq == "month" ~ days_in_month / 7,
-          date_agg == "month"                      ~ 12,
-          TRUE                                     ~ 1
-        ),
+        time_multiplier = time_multiplier_for(days_in_month),
         y = ifelse(is.na(pop) | pop == 0, NA, (y * time_multiplier) / pop)
       ) |>
       dplyr::filter(!is.na(ds), !is.na(y))

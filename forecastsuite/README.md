@@ -1,8 +1,9 @@
 # forecastsuite
 
 A local, full-featured companion to the hosted Forecast Dashboard Shiny app. Where the
-hosted app deliberately sticks to Prophet + ARIMA to fit a ~1GB-RAM free hosting tier,
-this package has no such constraint and adds:
+hosted app deliberately sticks to the bare basics (automatic ARIMA or ETS, with only
+`shiny`, `bslib` and `forecast`) so it stays light on its hosting tier, this package has no
+such constraint and adds:
 
 - A pluggable model registry (`register_model()`/`get_model()`/`list_models()`) — every
   model implements a `fit`/`forecast`/`to_tibble` contract, so adding a new model later
@@ -142,8 +143,10 @@ updated `NAMESPACE`/`man/`.
 
 ## Relationship to the hosted app
 
-`R/data_utils.R`, `R/metric_utils.R`, `R/holidays_helpers.R`, and `R/horizon_utils.R` are
-adapted from the parent repo's `helpers/` files (same behavior, package-namespaced). They
-are intentionally **copied, not shared**, so this package and the hosted app can evolve
-independently without one destabilizing the other. If you fix a bug in one copy, check
-whether the other needs the same fix.
+The hosted app (`app.R` at the repository root) is a separate, minimal app: it doesn't
+use this package and shares no code with it. Its About tab points users here for
+everything beyond automatic ARIMA/ETS.
+
+`R/data_utils.R`, `R/metric_utils.R`, `R/holidays_helpers.R`, and `R/horizon_utils.R`
+started as adaptations of helper files from an earlier, multi-tab version of the hosted
+app (removed in its v0.8.0). They are maintained here only.
