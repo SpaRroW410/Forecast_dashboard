@@ -6,7 +6,7 @@
 # dependency just for the `.data` pronoun.
 utils::globalVariables(c(
   ".data", ".pop_group", "Metric", "Value", "all_missing", "all_zero",
-  "cluster_key", "count", "date_key", "ds", "event_date", "flag",
+  "cluster_key", "count", "date_key", "days_in_month", "ds", "event_date", "flag",
   "holiday", "lower_window", "md", "n", "pop", "self",
   "time_multiplier", "upper_window", "y", "year"
 ))

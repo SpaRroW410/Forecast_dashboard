@@ -8,6 +8,11 @@
   weekly seasonality off, it always stepped by day, so weekly data got daily
   steps. Models fitted by an older version infer the step from their training
   dates. New regression tests fail on the old behaviour.
+* Population normalisation in `process_uploaded_data()` no longer uses
+  `dplyr::case_when()` with scalar conditions and per-row results, a pattern
+  deprecated in dplyr 1.2.0 that will become an error. Results are unchanged:
+  checked for all 24 time step / population frequency / key combinations
+  against 1.0.3.
 * README: the description of the hosted app and of the two projects' shared
   history was out of date.
 
