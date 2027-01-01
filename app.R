@@ -142,6 +142,10 @@ plot_dated_forecast <- function(fc, hist_dates, future, ylab) {
 }
 
 # Sepia theme (same palette and font as the previous dashboard).
+# Accessibility (WCAG 2 AA, checked with axe-core): the tan was darkened from
+# #a67c52 to #866442 and the muted text from bslib's default to #716454. White
+# navbar text on the old tan was 3.73:1, and tan/muted text on the cream
+# background 3.2-4.0:1, all under the 4.5:1 minimum for normal text.
 # local = FALSE: the browser fetches Noto Serif from Google Fonts; Connect
 # Cloud's container can't reach fonts.googleapis.com at startup, so a
 # server-side download would time out and crash the app.
@@ -150,24 +154,26 @@ sepia_theme <- bs_theme(
   bg = "#f4ecd8",
   fg = "#4b3621",
   primary = "#4b3621",
-  secondary = "#a67c52",
+  secondary = "#866442",
   base_font = font_google("Noto Serif", local = FALSE),
-  "navbar-bg" = "#a67c52",
+  "navbar-bg" = "#866442",
   "card-bg" = "#fbf6ea",
   "card-cap-bg" = "#efe3c8"
 )
 
 ui <- page_navbar(
   title = "📈 Forecast Dashboard",
+  lang = "en",
   fillable = FALSE,
   theme = sepia_theme,
   header = tags$head(tags$style(HTML("
-    nav.navbar, nav.navbar.navbar-default, nav.navbar.navbar-inverse { background-color: #a67c52 !important; border-color: #a67c52 !important; }
+    nav.navbar, nav.navbar.navbar-default, nav.navbar.navbar-inverse { background-color: #866442 !important; border-color: #866442 !important; }
     .navbar .navbar-brand { color: #fff !important; }
     .navbar .nav-link { color: #fff !important; font-weight: bold; }
     .navbar .nav-link.active { color: #f4ecd8 !important; background-color: #4b3621; border-radius: 4px; }
     .navbar .nav-link:hover { color: #f4ecd8 !important; }
     h4, .card-header { color: #5c4033; font-weight: bold; }
+    .form-text, .text-muted { color: #716454 !important; }
   "))),
 
   nav_panel(
@@ -175,6 +181,10 @@ ui <- page_navbar(
     layout_sidebar(
       sidebar = sidebar(
         width = 300,
+        # No drag-to-resize handle: bslib's handle lacks a required ARIA
+        # attribute (aria-valuenow), the one accessibility failure left after
+        # the colour fixes. The sidebar can still be collapsed.
+        resizable = FALSE,
         radioButtons("source", "Data", c("Example: daily female births" = "example", "Upload a CSV or TSV file" = "upload")),
         conditionalPanel(
           "input.source == 'upload'",
@@ -198,11 +208,14 @@ ui <- page_navbar(
       ),
       card(card_header("Forecast"), plotOutput("plot", height = "420px")),
       layout_columns(
-        card(card_header("Model summary"), verbatimTextOutput("summary")),
+        # tabindex: scrollable regions must be reachable by keyboard (axe-core).
+        card(card_header("Model summary"),
+             tagAppendAttributes(verbatimTextOutput("summary"), tabindex = "0", `aria-label` = "Model summary")),
         card(
           card_header("Forecast values"),
           downloadButton("download", "Download CSV", class = "btn-sm mb-2"),
-          div(style = "max-height: 360px; overflow-y: auto;", tableOutput("table"))
+          div(style = "max-height: 360px; overflow-y: auto;", tabindex = "0", role = "region",
+              `aria-label` = "Forecast values", tableOutput("table"))
         )
       )
     )
