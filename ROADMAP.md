@@ -9,7 +9,7 @@ The evidence for the v0.7 items is in
 [`docs/audit/2026-11-03-deployment-ui-audit.md`](docs/audit/2026-11-03-deployment-ui-audit.md).
 The finding IDs (H1, F2, …) refer to that report.
 
-*Last updated: 2026-12-05, after v0.8.0 was merged to `main` (PR #4).*
+*Last updated: 2026-12-31, for v0.8.1.*
 
 Guiding rules:
 
@@ -61,16 +61,41 @@ Guiding rules:
 
 ---
 
+## ✅ Completed in v0.8.1 — small UX improvements and housekeeping
+
+- [x] **Real dates on the plot's x-axis** when a date column is chosen and every row has a date in
+      increasing order (otherwise period numbers, as before).
+- [x] **Seasonal period suggested from the date step** (7 daily, 52 weekly, 12 monthly, 4 quarterly, 1
+      yearly), with a "Suggested: … (why)" hint. Applied when the data or date column changes; a value
+      typed afterwards is kept.
+- [x] **Calendar-aware future dates**: monthly data stays on the same day of the month and month-end data
+      on month-ends (previously a fixed number of days was added, which drifts).
+- [x] **Date parsing fixed**: the format is chosen by how many values of the whole column it reads as a
+      plausible date. `01/01/2024` was read as the year 0001; US `12/25/2024` dates now parse too.
+- [x] **Optional hold-out check**: refits without the last *n* points and shows Training vs Test set
+      accuracy in the model summary; the forecast itself still uses all the data. Validated so the
+      remaining data can still be fitted.
+- [x] **App version on the About tab** and in the start-up log line (`app 0.8.1`). The git SHA isn't
+      shown: `.git` isn't part of the deploy bundle, so it would need CI to stamp a file at deploy time.
+- [x] The model summary names the value column as the series ("Series: Births", was an internal name).
+- [x] **Housekeeping**: `.Rhistory` and `.Rproj.user/` untracked again; `.gitattributes` keeps text files
+      LF on every OS (and is kept out of the deploy bundle).
+- [x] Tests: 48 passing (was 22), including date parsing/steps, the date axis, the hold-out check, the
+      suggested period and the About-tab version in the browser smoke test.
+
+---
+
 ## Immediate (High Priority)
 
 ### Launch v0.8.0 on Posit Connect Cloud
 - [x] ~~After merging to `main`, confirm the *Hosted app CI* run is green and that it committed a
       regenerated `manifest.json` (or reported it unchanged).~~ Done: green, manifest unchanged (see above).
       Deploy from `d879d1a` or later.
-- [ ] Deploy, then check the Connect Cloud log for the `[forecast-dashboard ... start-up:` line (R 4.5.x,
-      UTF-8=TRUE) and one successful `fit done` line.
-- [ ] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
-      phone-width layout.
+- [x] Deploy, then check the Connect Cloud log for the `[forecast-dashboard ... start-up:` line (R 4.5.x,
+      UTF-8=TRUE) and one successful `fit done` line. *(Done by the owner, Dec 2026.)*
+- [x] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
+      phone-width layout. *(Done by the owner, Dec 2026.)*
+- [ ] Deploy v0.8.1 the same way, and check the About tab shows v0.8.1.
 - [ ] **Package docs still describe the old hosted app** (checked 2026-12-05):
       `forecastsuite/README.md` line 4 says the hosted app "sticks to Prophet + ARIMA to fit a ~1GB-RAM
       free hosting tier", and its "Relationship to the hosted app" section says package functions were
@@ -80,13 +105,13 @@ Guiding rules:
       hosted-app change. Owner decision.
 
 ### Repository housekeeping (found after the v0.8.0 merge)
-- [ ] **Delete the merged branches** `claude/nifty-pascal-1u9nya`, `claude/deploy-ui-audit-roadmap` and
-      `claude/dataset-display-loading-k58pvg` (all verified fully merged; deleting them loses nothing). The
+- [ ] **Delete the merged branches** `claude/nifty-pascal-1u9nya`, `claude/deploy-ui-audit-roadmap`,
+      `claude/docs-v0.8.0` and `claude/dataset-display-loading-k58pvg` (still present on 2026-12-31) (all verified fully merged; deleting them loses nothing). The
       Claude session's GitHub access was refused permission to delete branches, so this needs the owner
       (GitHub → Branches).
 - [ ] Turn on **Settings → General → Pull Requests → "Automatically delete head branches"** so merged
       branches are removed automatically.
-- [ ] **Stop tracking RStudio state again:** `.Rhistory` and `.Rproj.user/` (30 files) are back in git
+- [x] *(done in v0.8.1)* **Stop tracking RStudio state again:** `.Rhistory` and `.Rproj.user/` (30 files) are back in git
       after the PR #4 merge, although `.gitignore` excludes them. Fix with
       `git rm -r --cached .Rhistory .Rproj.user` (files stay on disk). They are already kept out of the
       deploy bundle by rsconnect's built-in ignore list.
@@ -102,15 +127,18 @@ Guiding rules:
 ## Next Release (v0.8.x)
 
 ### Small UX improvements (stay bare basics)
-- [ ] Use real dates on the plot's x-axis when a date column is chosen (currently period numbers; the
+- [x] *(v0.8.1)* Use real dates on the plot's x-axis when a date column is chosen (currently period numbers; the
       table already shows dates).
-- [ ] Optional hold-out check: hold back the last *n* points and show test-set accuracy next to the
+- [x] *(v0.8.1)* Optional hold-out check: hold back the last *n* points and show test-set accuracy next to the
       training accuracy.
-- [ ] Suggest the seasonal period from the detected date step (7 for daily, 12 for monthly, 4 for
+- [x] *(v0.8.1)* Suggest the seasonal period from the detected date step (7 for daily, 12 for monthly, 4 for
       quarterly) instead of defaulting to 1.
 - [ ] Accept Excel uploads only if users ask for it (would add `readxl`; weigh against the
       three-package rule).
-- [ ] Show the app version and git SHA on the About tab, so a live deploy can be matched to a commit.
+- [x] *(v0.8.1, version only)* Show the app version and git SHA on the About tab, so a live deploy can be
+      matched to a commit.
+- [ ] Git SHA on the About tab: have CI write the commit SHA into a small file in the bundle at deploy
+      time (`.git` isn't deployed). Only worth it if version numbers prove too coarse.
 
 ### Accessibility
 - [ ] Contrast check of the sepia palette (white navbar text on tan `#a67c52`, muted footer text),

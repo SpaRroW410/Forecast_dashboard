@@ -31,6 +31,10 @@ test_that("demo data fits with ARIMA and ETS, downloads, and About links forecas
 
   app$wait_for_value(input = "value_col")
   expect_equal(app$get_value(input = "date_col"), "Date")
+  # The seasonal period is suggested from the daily date step.
+  app$wait_for_idle()
+  expect_equal(app$get_value(input = "freq"), 7)
+  expect_match(app$get_text("#freq_hint"), "weekly cycle", fixed = TRUE)
 
   app$click("fit")
   app$wait_for_idle()
@@ -43,12 +47,22 @@ test_that("demo data fits with ARIMA and ETS, downloads, and About links forecas
   app$wait_for_idle()
   expect_match(app$get_text("#summary"), "ETS", fixed = TRUE)
 
+  # Hold-out check.
+  app$set_inputs(holdout = TRUE)
+  app$set_inputs(holdout_n = 30)
+  app$click("fit")
+  app$wait_for_idle()
+  expect_match(app$get_text("#summary"), "Hold-out check", fixed = TRUE)
+  expect_match(app$get_text("#summary"), "Test set", fixed = TRUE)
+
   csv <- app$get_download("download")
   expect_equal(nrow(utils::read.csv(csv)), 30)
 
   expect_true(app$get_js(
     "Array.from(document.querySelectorAll('a')).some(a => a.href === 'https://cran.r-project.org/package=forecastsuite')"))
   expect_match(app$get_text("pre"), 'install.packages("forecastsuite")', fixed = TRUE, all = FALSE)
+
+  expect_match(app$get_text("#app-version"), "Forecast Dashboard v0.8.1", fixed = TRUE)
 
   # No page-level JS errors, still connected.
   expect_true(app$get_js("Shiny.shinyapp.isConnected()"))

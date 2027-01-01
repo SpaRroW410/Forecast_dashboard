@@ -33,7 +33,11 @@ app_log <- function(..., session = NULL) {
   message(sprintf("[forecast-dashboard %s %s] %s",
                   format(Sys.time(), "%Y-%m-%d %H:%M:%S"), token, paste0(...)))
 }
-app_log("start-up: ", R.version.string, "; UTF-8=", isTRUE(l10n_info()[["UTF-8"]]), "; ",
+# Shown on the About tab and in this start-up log line, so a live deploy can
+# be matched to a release. Bump it with each release (and README's version).
+app_version <- "0.8.1"
+
+app_log("start-up: app ", app_version, "; ", R.version.string, "; UTF-8=", isTRUE(l10n_info()[["UTF-8"]]), "; ",
         paste(sprintf("%s %s", c("shiny", "bslib", "forecast"),
                       vapply(c("shiny", "bslib", "forecast"), function(p) as.character(utils::packageVersion(p)), "")),
               collapse = ", "))
@@ -42,13 +46,83 @@ example_path <- "data/daily-total-female-births.csv"
 cran_url     <- "https://cran.r-project.org/package=forecastsuite"
 github_url   <- "https://github.com/SpaRroW410/Forecast_dashboard/tree/main/forecastsuite"
 
+# ---- Dates -------------------------------------------------------------------
+date_formats <- c("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d", "%d-%m-%Y")
+
+# Parse with whichever format reads the most values of the whole column as a
+# plausible date (year >= 1000). as.Date()'s own tryFormats only looks at the
+# first value and accepts partial matches, so "01/01/2024" came out as the
+# year 0001 under "%Y/%m/%d". Ties go to the earlier format (day-first).
+parse_dates <- function(x) {
+  x <- as.character(x)
+  best <- as.Date(rep(NA_character_, length(x)))
+  best_ok <- 0
+  for (f in date_formats) {
+    d <- suppressWarnings(as.Date(x, format = f))
+    d[!is.na(d) & as.integer(format(d, "%Y")) < 1000] <- NA
+    ok <- sum(!is.na(d))
+    if (ok > best_ok) {
+      best <- d
+      best_ok <- ok
+    }
+  }
+  best
+}
+
 # Pick the column that parses as dates for most rows; NULL if none do.
 guess_date_col <- function(df) {
-  ok <- vapply(df, function(x) {
-    d <- suppressWarnings(as.Date(as.character(x), tryFormats = c("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"), optional = TRUE))
-    mean(!is.na(d))
-  }, numeric(1))
+  ok <- vapply(df, function(x) mean(!is.na(parse_dates(x))), numeric(1))
   if (max(ok) > 0.5) names(df)[which.max(ok)] else NULL
+}
+
+# The calendar step between observations, from the median gap in days:
+# "day", "week", "month", "quarter" or "year", else a number of days.
+# NULL if it can't be told.
+date_step <- function(d) {
+  d <- sort(unique(d[!is.na(d)]))
+  if (length(d) < 2) return(NULL)
+  gap <- as.numeric(stats::median(diff(d)))
+  if (gap == 1) "day" else if (gap == 7) "week" else if (gap >= 28 && gap <= 31) "month"
+  else if (gap >= 89 && gap <= 92) "quarter" else if (gap >= 365 && gap <= 366) "year" else gap
+}
+
+# The h dates after the last one, stepping by calendar unit, so monthly data
+# lands on the same day of each month and month-end data on month-ends.
+future_dates <- function(d, h) {
+  step <- date_step(d)
+  if (is.null(step)) return(NULL)
+  last <- max(d, na.rm = TRUE)
+  if (is.numeric(step)) return(last + step * seq_len(h))
+  if (step %in% c("month", "quarter") && format(last + 1, "%d") == "01") {
+    by <- if (step == "month") "month" else "3 months"
+    return(seq(last + 1, by = by, length.out = h + 1)[-1] - 1)  # month-ends
+  }
+  seq(last, by = if (step == "quarter") "3 months" else step, length.out = h + 1)[-1]
+}
+
+# A sensible seasonal period for the step, with the reason shown to the user.
+suggested_period <- function(step) {
+  switch(if (is.character(step)) step else "",
+         day     = list(period = 7,  why = "daily data: weekly cycle"),
+         week    = list(period = 52, why = "weekly data: yearly cycle"),
+         month   = list(period = 12, why = "monthly data: yearly cycle"),
+         quarter = list(period = 4,  why = "quarterly data: yearly cycle"),
+         year    = list(period = 1,  why = "yearly data: no seasonal cycle"),
+         NULL)
+}
+
+# Forecast plot on a real date axis (base graphics, same colours as
+# forecast's own plot): history, 95% and 80% bands, forecast line.
+plot_dated_forecast <- function(fc, hist_dates, future, ylab) {
+  y <- as.numeric(fc$x)
+  lo <- fc$lower
+  hi <- fc$upper
+  plot(hist_dates, y, type = "l", xlim = range(c(hist_dates, future)),
+       ylim = range(c(y, lo, hi), na.rm = TRUE),
+       xlab = "Date", ylab = ylab, main = fc$method, col.main = "#4b3621", col.lab = "#4b3621")
+  polygon(c(future, rev(future)), c(lo[, 2], rev(hi[, 2])), col = "#d9c4a0", border = NA)
+  polygon(c(future, rev(future)), c(lo[, 1], rev(hi[, 1])), col = "#c4a77d", border = NA)
+  lines(future, as.numeric(fc$mean), col = "#8B4513", lwd = 2)
 }
 
 # Sepia theme (same palette and font as the previous dashboard).
@@ -92,8 +166,17 @@ ui <- page_navbar(
         ),
         uiOutput("col_pickers"),
         numericInput("freq", "Seasonal period (1 = none, 7 = weekly on daily data, 12 = monthly)", 1, min = 1, step = 1),
+        uiOutput("freq_hint"),
         selectInput("model", "Model", c("Auto ARIMA" = "arima", "ETS (exponential smoothing)" = "ets")),
         numericInput("h", "Forecast horizon (periods)", 30, min = 1, max = 1000, step = 1),
+        checkboxInput("holdout", "Check accuracy on held-out data", FALSE),
+        conditionalPanel(
+          "input.holdout",
+          numericInput("holdout_n", "Hold out the last ... points", 30, min = 1, step = 1),
+          div(class = "form-text mb-2",
+              "The model is refitted without these points, then scored on how well it forecasts them. ",
+              "The forecast itself still uses all the data.")
+        ),
         actionButton("fit", "Fit forecast", class = "btn-primary w-100")
       ),
       card(card_header("Forecast"), plotOutput("plot", height = "420px")),
@@ -129,6 +212,9 @@ ui <- page_navbar(
       p("Development version: ", code('remotes::install_github("SpaRroW410/Forecast_dashboard", subdir = "forecastsuite")')),
 
       tags$hr(),
+      p(class = "text-muted small", id = "app-version",
+        sprintf("Forecast Dashboard v%s · R %s · forecast %s · shiny %s",
+                app_version, getRversion(), utils::packageVersion("forecast"), utils::packageVersion("shiny"))),
       p(class = "text-muted small", "By Dr. Mukul Maheshwari. Example data: Daily Female Births (Jason Brownlee).")
     )
   )
@@ -161,6 +247,29 @@ server <- function(input, output, session) {
     )
   })
 
+  # The chosen date column, parsed row by row; NULL without a usable column.
+  row_dates <- reactive({
+    df <- raw_data()
+    col <- input$date_col %||% ""
+    if (!nzchar(col) || !col %in% names(df)) return(NULL)
+    parse_dates(df[[col]])
+  })
+
+  # Suggest a seasonal period from the date step when the data or the date
+  # column changes (e.g. 7 for daily data). Typing another value afterwards
+  # is kept: this only runs again on the next data/date-column change.
+  observeEvent(row_dates(), {
+    s <- suggested_period(date_step(row_dates()))
+    if (!is.null(s)) updateNumericInput(session, "freq", value = s$period)
+  })
+
+  output$freq_hint <- renderUI({
+    d <- row_dates()
+    s <- if (is.null(d)) NULL else suggested_period(date_step(d))
+    if (is.null(s)) return(NULL)
+    div(class = "form-text mb-2", sprintf("Suggested: %d (%s).", s$period, s$why))
+  })
+
   fit <- eventReactive(input$fit, {
     df <- raw_data()
     req(input$value_col %in% names(df))
@@ -171,30 +280,55 @@ server <- function(input, output, session) {
     y_ts <- ts(y, frequency = freq)
     h <- max(1, round(input$h %||% 30))
 
-    t0 <- Sys.time()
-    app_log("fit ", input$model, ": n=", length(y), ", period=", freq, ", h=", h, session = session)
-    model <- withProgress(message = "Fitting model...", {
-      tryCatch(
-        if (input$model == "arima") auto.arima(y_ts) else ets(y_ts),
-        error = function(e) {
-          app_log("ERROR fit ", input$model, ": ", conditionMessage(e), session = session)
-          validate(need(FALSE, paste("Model failed:", conditionMessage(e))))
-        }
+    # Optional hold-out check: validated before any fitting.
+    use_holdout <- isTRUE(input$holdout)
+    if (use_holdout) {
+      n_test  <- max(1, round(input$holdout_n %||% 30))
+      n_train <- length(y) - n_test
+      validate(
+        need(n_train > 0 && sum(!is.na(y[seq_len(n_train)])) >= 10,
+             "The hold-out leaves fewer than 10 points to fit on: hold out fewer points."),
+        need(freq == 1 || n_train >= 2 * freq,
+             "The hold-out leaves less than two full seasonal periods to fit on: hold out fewer points.")
       )
+    }
+
+    # Fits the chosen model; the summary shows the value column's name as the
+    # series (it used to show an internal variable name).
+    fit_model <- function(x) tryCatch(
+      {
+        m <- if (input$model == "arima") auto.arima(x) else ets(x)
+        m$series <- input$value_col
+        m
+      },
+      error = function(e) {
+        app_log("ERROR fit ", input$model, ": ", conditionMessage(e), session = session)
+        validate(need(FALSE, paste("Model failed:", conditionMessage(e))))
+      }
+    )
+
+    t0 <- Sys.time()
+    app_log("fit ", input$model, ": n=", length(y), ", period=", freq, ", h=", h,
+            if (use_holdout) paste0(", hold-out=", n_test) else "", session = session)
+    holdout <- NULL
+    model <- withProgress(message = "Fitting model...", {
+      if (use_holdout) {
+        m_train <- fit_model(ts(y[seq_len(n_train)], frequency = freq))
+        holdout <- list(n_train = n_train, n_test = n_test,
+                        accuracy = accuracy(forecast(m_train, h = n_test), y[n_train + seq_len(n_test)]))
+      }
+      fit_model(y_ts)
     })
     app_log("fit done in ", round(as.numeric(difftime(Sys.time(), t0, units = "secs")), 1), "s", session = session)
     fc <- forecast(model, h = h)
 
-    # Future dates for the table, if a date column was chosen and parses.
-    dates <- NULL
-    if (nzchar(input$date_col %||% "") && input$date_col %in% names(df)) {
-      d <- suppressWarnings(as.Date(as.character(df[[input$date_col]]), optional = TRUE))
-      d <- d[!is.na(d)]
-      if (length(d) >= 2) {
-        step <- as.numeric(stats::median(diff(sort(d))))
-        dates <- max(d) + step * seq_len(h)
-      }
-    }
+    # Dates, if a date column was chosen: calendar-stepped future dates for the
+    # table, and -- when every row has a date, in increasing order -- the
+    # observed dates for a date x-axis on the plot.
+    d <- row_dates()
+    dates <- if (is.null(d)) NULL else future_dates(d, h)
+    hist_dates <- if (!is.null(d) && !is.null(dates) && length(d) == length(y) &&
+                      !anyNA(d) && all(diff(d) > 0)) d else NULL
 
     out <- data.frame(
       period = if (is.null(dates)) seq_len(h) else format(dates),
@@ -203,13 +337,18 @@ server <- function(input, output, session) {
       lo95 = round(as.numeric(fc$lower[, 2]), 3), hi95 = round(as.numeric(fc$upper[, 2]), 3),
       check.names = FALSE
     )
-    list(model = model, fc = fc, table = out)
+    list(model = model, fc = fc, table = out, future = dates, hist_dates = hist_dates, holdout = holdout)
   })
 
   output$plot <- renderPlot({
     validate(need(input$fit > 0, "Pick your data and click \"Fit forecast\"."))
-    plot(fit()$fc, main = fit()$fc$method, xlab = "Period", ylab = input$value_col,
-         col.main = "#4b3621", col.lab = "#4b3621", fcol = "#8B4513", shadecols = c("#d9c4a0", "#c4a77d"))
+    res <- fit()
+    if (is.null(res$hist_dates)) {
+      plot(res$fc, main = res$fc$method, xlab = "Period", ylab = input$value_col,
+           col.main = "#4b3621", col.lab = "#4b3621", fcol = "#8B4513", shadecols = c("#d9c4a0", "#c4a77d"))
+    } else {
+      plot_dated_forecast(res$fc, res$hist_dates, res$future, ylab = input$value_col)
+    }
   }, bg = "transparent")
 
   output$summary <- renderPrint({
@@ -218,6 +357,13 @@ server <- function(input, output, session) {
     print(m)
     cat("\nTraining-set accuracy:\n")
     print(t(round(accuracy(m), 3)))
+    ho <- fit()$holdout
+    if (!is.null(ho)) {
+      cat(sprintf("\nHold-out check: fitted on the first %d points,\nscored on forecasting the last %d.\n",
+                  ho$n_train, ho$n_test))
+      cat("A Test set much worse than Training set means\nthe model fits the past better than it forecasts.\n")
+      print(t(round(ho$accuracy, 3)))
+    }
   })
 
   output$table <- renderTable(fit()$table, striped = TRUE, spacing = "xs")
