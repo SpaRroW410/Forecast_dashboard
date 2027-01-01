@@ -115,7 +115,8 @@ Guiding rules:
 - [x] Manual check on the live URL: demo fit, CSV upload, CSV download, About links open CRAN/GitHub,
       phone-width layout. *(Done by the owner, Dec 2026.)*
 - [ ] Deploy v0.8.1 (or v0.8.2 once merged) the same way, and check the About tab shows that version.
-- [ ] **Package docs still describe the old hosted app** (checked 2026-12-05):
+- [ ] *(Proposed in PR #8, together with the Prophet forecast-length fix and a dplyr deprecation fix; owner
+      decision.)* **Package docs still describe the old hosted app** (checked 2026-12-05):
       `forecastsuite/README.md` line 4 says the hosted app "sticks to Prophet + ARIMA to fit a ~1GB-RAM
       free hosting tier", and its "Relationship to the hosted app" section says package functions were
       "adapted from the parent repo's `helpers/` files", which no longer exist. `forecastsuite/ROADMAP.md`
